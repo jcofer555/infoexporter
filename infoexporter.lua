@@ -36,7 +36,6 @@ end
 -- ===== /info popup =====
 local infoDir = AshitaCore:GetInstallPath() .. 'config\\addons\\infoexporter'
 local infoFile = infoDir .. '\\char_info.lua'
-local oldInfoFile = AshitaCore:GetInstallPath() .. 'config\\addons\\luashitacast\\char_info.lua'
 local infoData = {}
 local infoVisible = { false }
 local infoSelected = nil
@@ -1262,15 +1261,6 @@ end
 
 -- ===== addon events =====
 ashita.events.register('load', 'infoexporter_load_cb', function()
-    -- First run: bring over the data previously saved by the LuAshitacast version.
-    if (not FileExists(infoFile) and not FileExists(infoFile .. '.bak')) then
-        local old = ReadInfo(oldInfoFile)
-        if (type(old) == 'table') then
-            infoData = old
-            SaveInfo()
-            print(chat.header('InfoExporter'):append(chat.message('Imported your saved data from the luashitacast folder.')))
-        end
-    end
     LoadInfo()
 end)
 
