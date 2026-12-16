@@ -1,0 +1,3656 @@
+addon.name    = 'infoexporter'
+addon.author  = 'jcofer555'
+addon.version = '1.0'
+addon.desc    = 'Character info window: status, skills, rank, currencies, reset timers and warps.'
+
+require('common')
+local chat = require('chat')
+local imgui = require('imgui')
+local struct = require('struct')
+
+local info = {}
+
+-- Reset timers shown on the /info Resets tab. Typing /<command> records the current time for
+-- the current character. An event is Available again either after `days` earth days, or, for
+-- `weekly = true`, at the next conquest tally (the reward is once per conquest cycle).
+-- ASSUMPTION: the weekly tally is Sunday 00:00 JST = Saturday 15:00 UTC. Change TALLY_OFFSET if
+-- your server's tally differs. (Seconds after the Unix epoch of the first Saturday 15:00 UTC.)
+local TALLY_OFFSET = 226800
+local ResetEvents = {
+    testyourmite = { label = 'Test Your Mite', days = 5 },
+    pullingthestrings = { label = 'Pulling the Strings', days = 5 },
+    pullingtheplug = { label = 'Pulling the Plug', days = 5 },
+    eco          = { label = 'Eco Warrior', weekly = true },
+    highwind     = { label = 'Highwind', weekly = true },
+}
+local ResetOrder = { 'testyourmite', 'pullingthestrings', 'pullingtheplug', 'eco', 'highwind' }
+
+-- Eco Warrior is recorded per nation with /ecobastok, /ecosandoria or /ecowindurst. All three
+-- share the one 'eco' timer above; the nation list under the Resets tab tracks the rotation.
+local EcoCommands = { ecobastok = 'bastok', ecosandoria = 'sandoria', ecowindurst = 'windurst' }
+local EcoOrder = { 'bastok', 'sandoria', 'windurst' }
+local EcoNames = { bastok = 'Bastok', sandoria = 'San d\'Oria', windurst = 'Windurst' }
+-- Note shown to the right of each nation.
+local EcoNotes = { bastok = 'Ifrit with 2hr', sandoria = 'Ifrit no 2hr', windurst = 'Shiva with 2hr' }
+local EcoSneak = { bastok = 'Silent only', sandoria = 'Silent and Invisible', windurst = 'Silent and Invisible' }
+
+local function EcoAllDone(done)
+    for _, n in ipairs(EcoOrder) do
+        if (not done[n]) then return false end
+    end
+    return true
+end
+
+-- Unix time when the event recorded at `ts` becomes available again.
+local function ResetAvailableAt(def, ts)
+    if (def.weekly) then
+        return ts - ((ts - TALLY_OFFSET) % 604800) + 604800
+    end
+    return ts + def.days * 86400
+end
+
+-- ===== /info popup =====
+local infoDir = AshitaCore:GetInstallPath() .. 'config\\addons\\infoexporter'
+local infoFile = infoDir .. '\\char_info.lua'
+local infoData = {}
+local infoVisible = { false }
+local infoSelected = nil
+local lastInfoCmd = 0     -- os.clock() of the last accepted /info, used to ignore double-fires
+local infoFocus = false   -- true right after opening, so the window is brought to the front
+local lastAutoRefresh = 0 -- os.clock() of the last refresh; while the window is open it refreshes every 60 seconds
+local AUTO_REFRESH_SECONDS = 60
+local checkparam_hide_on_refresh = true -- true: the /checkparam lines from the 60 second refresh are hidden from chat (the one on /info open still prints). false: show them every time.
+local checkparam_hide_on_info = true -- true: the /checkparam lines from opening /info are hidden from chat too. false: they print once on open.
+local checkparam_on_info = true -- true: opening /info also runs /checkparam <me> and saves its output. Set to false to only capture when you type /checkparam yourself.
+
+local JobNames = {
+    [1]='WAR',[2]='MNK',[3]='WHM',[4]='BLM',[5]='RDM',[6]='THF',[7]='PLD',[8]='DRK',
+    [9]='BST',[10]='BRD',[11]='RNG',[12]='SAM',[13]='NIN',[14]='DRG',[15]='SMN',
+    [16]='BLU',[17]='COR',[18]='PUP',[19]='DNC',[20]='SCH',[21]='GEO',[22]='RUN'
+}
+local CombatSkills = {
+    [1]='Hand-to-Hand',[2]='Dagger',[3]='Sword',[4]='Great Sword',[5]='Axe',[6]='Great Axe',
+    [7]='Scythe',[8]='Polearm',[9]='Katana',[10]='Great Katana',[11]='Club',[12]='Staff',
+    [25]='Archery',[26]='Marksmanship',[27]='Throwing',[28]='Guarding',[29]='Evasion',
+    [30]='Shield',[31]='Parrying'
+}
+local MagicSkills = {
+    [32]='Divine',[33]='Healing',[34]='Enhancing',[35]='Enfeebling',[36]='Elemental',
+    [37]='Dark',[38]='Summoning',[39]='Ninjutsu',[40]='Singing',[41]='Stringed',
+    [42]='Wind',[43]='Blue'
+}
+local CraftSkills = {
+    [48]='Fishing',[49]='Woodworking',[50]='Smithing',[51]='Goldsmithing',[52]='Clothcraft',
+    [53]='Leathercraft',[54]='Bonecraft',[55]='Alchemy',[56]='Cooking'
+}
+local CraftRanks = { [0]='Amateur','Recruit','Initiate','Novice','Apprentice','Journeyman','Craftsman','Artisan','Adept','Veteran' }
+
+-- Currency layouts: { byte offset into the packet (header included), format, label }.
+-- 'i' = int32, 'H' = uint16.
+-- UNVERIFIED: Currencies1 is written from memory of the retail 0x113 layout. Compare it
+-- against your in-game Status > Currencies menu once and report any mismatch.
+-- Currencies2 (0x118) is not mapped yet; the raw packet is still saved so it can be filled in.
+local Currencies1 = {
+    { 0x04, 'i', 'Conquest Points (San d\'Oria)' },
+    { 0x08, 'i', 'Conquest Points (Bastok)' },
+    { 0x0C, 'i', 'Conquest Points (Windurst)' },
+    { 0x10, 'H', 'Beastmen\'s Seals' },
+    { 0x12, 'H', 'Kindred\'s Seals' },
+    { 0x14, 'H', 'Kindred\'s Crests' },
+    { 0x16, 'H', 'High Kindred\'s Crests' },
+    { 0x18, 'H', 'Sacred Kindred\'s Crests' },
+    { 0x1A, 'H', 'Ancient Beastcoins' },
+    { 0x1C, 'H', 'Valor Points' },
+    { 0x1E, 'H', 'Scyld' },
+    { 0x20, 'i', 'Guild Points (Fishing)' },
+    { 0x24, 'i', 'Guild Points (Woodworking)' },
+    { 0x28, 'i', 'Guild Points (Smithing)' },
+    { 0x2C, 'i', 'Guild Points (Goldsmithing)' },
+    { 0x30, 'i', 'Guild Points (Weaving)' },
+    { 0x34, 'i', 'Guild Points (Leathercraft)' },
+    { 0x38, 'i', 'Guild Points (Bonecraft)' },
+    { 0x3C, 'i', 'Guild Points (Alchemy)' },
+    { 0x40, 'i', 'Guild Points (Cooking)' },
+    { 0x7C, 'i', 'Imperial Standing' }, -- confirmed with /info find
+}
+local Currencies2 = {
+    -- Add entries here once the 0x118 layout is confirmed, e.g. { 0x04, 'i', 'Bayld' },
+}
+local CurrencyPackets = {
+    [0x113] = { key = 'c1', layout = Currencies1 },
+    [0x118] = { key = 'c2', layout = Currencies2 },
+}
+local currencyCache = {} -- latest values captured this session, keyed 'c1' / 'c2'
+local currencyRaw = {}   -- latest raw packet bytes (hex) this session, keyed 'c1' / 'c2'
+
+local fameSeen = {} -- last level saved per region this session, so multi-page dialogue saves once
+local cacheOwner = nil -- character the session caches belong to
+
+-- The addon stays loaded when you switch characters, so drop the previous character's cached data.
+local function CheckCharacter()
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name == nil or name == '' or name == cacheOwner) then return end
+    if (cacheOwner ~= nil) then
+        currencyCache, currencyRaw, fameSeen = {}, {}, {}
+    end
+    cacheOwner = name
+end
+
+local function SortedKeys(t)
+    local keys = {}
+    for k in pairs(t) do keys[#keys + 1] = k end
+    table.sort(keys, function(a, b)
+        if type(a) == type(b) then return a < b end
+        return tostring(a) < tostring(b)
+    end)
+    return keys
+end
+
+local function Serialize(v)
+    if type(v) == 'table' then
+        local out = {}
+        for _, k in ipairs(SortedKeys(v)) do
+            local key = (type(k) == 'number') and ('[' .. k .. ']') or ('[' .. string.format('%q', k) .. ']')
+            out[#out + 1] = key .. '=' .. Serialize(v[k])
+        end
+        return '{' .. table.concat(out, ',') .. '}'
+    elseif type(v) == 'string' then
+        return string.format('%q', v)
+    end
+    return tostring(v)
+end
+
+local infoLoadFailed = false -- true if the saved file exists but could not be read; blocks saving so it is never overwritten
+
+local function FileExists(path)
+    local f = io.open(path, 'r')
+    if f then f:close() return true end
+    return false
+end
+
+-- Returns the saved table, nil if the file does not exist, or false if it exists but is unreadable.
+local function ReadInfo(path)
+    if (not FileExists(path)) then return nil end
+    local chunk = loadfile(path)
+    if (chunk == nil) then return false end
+    local ok, data = pcall(chunk)
+    if (ok and type(data) == 'table') then return data end
+    return false
+end
+
+local function LoadInfo()
+    local data = ReadInfo(infoFile)
+    if (data == nil or data == false) then
+        -- main file missing or damaged: fall back to the backup from the previous save
+        local backup = ReadInfo(infoFile .. '.bak')
+        if (type(backup) == 'table') then data = backup end
+    end
+    if (data == false) then
+        infoLoadFailed = true
+        print(chat.header('InfoExporter'):append(chat.message('char_info.lua could not be read; saving is paused so it is not overwritten.')))
+        return
+    end
+    infoLoadFailed = false
+    if (type(data) == 'table') then infoData = data end
+end
+
+-- Writes to a temp file first, then swaps it in, keeping the previous save as char_info.lua.bak.
+local function SaveInfo()
+    if (infoLoadFailed) then return end
+    ashita.fs.create_dir(infoDir)
+
+    local tmp = infoFile .. '.tmp'
+    local f = io.open(tmp, 'w')
+    if (not f) then return end
+    f:write('return ' .. Serialize(infoData))
+    f:close()
+
+    if (FileExists(infoFile)) then
+        os.remove(infoFile .. '.bak')
+        os.rename(infoFile, infoFile .. '.bak')
+    end
+    os.rename(tmp, infoFile)
+end
+
+local function ToHex(s)
+    return (s:gsub('.', function(c) return string.format('%02X', c:byte()) end))
+end
+
+-- Saves the captured currencies into this character's entry in char_info.lua.
+function info.SaveCurrencies()
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name == nil or name == '') then return end
+
+    LoadInfo()
+    local d = infoData[name] or { jobs = {}, combat = {}, magic = {}, crafts = {}, updated = os.time() }
+    d.currencies = d.currencies or {}
+    d.currencyRaw = d.currencyRaw or {}
+    for key, vals in pairs(currencyCache) do d.currencies[key] = vals end
+    for key, hex in pairs(currencyRaw) do d.currencyRaw[key] = hex end
+    infoData[name] = d
+    infoSelected = infoSelected or name
+    SaveInfo()
+end
+
+-- packet_in handler: the server only sends 0x113 / 0x118 when the Currencies menus are opened.
+local function OnCurrencyPacket(e)
+    local def = CurrencyPackets[e.id]
+    if (def == nil or type(e.data) ~= 'string') then return end
+
+    CheckCharacter()
+    local ok, err = pcall(function()
+        local vals = {}
+        for _, f in ipairs(def.layout) do
+            local v = struct.unpack(f[2], e.data, f[1] + 1)
+            vals[f[3]] = v
+        end
+        currencyCache[def.key] = vals
+        currencyRaw[def.key] = ToHex(e.data)
+        info.SaveCurrencies()
+    end)
+    if (not ok) then
+        print(chat.header('InfoExporter'):append(chat.message('Currency capture failed: ' .. tostring(err))))
+    end
+end
+
+-- /info dump : prints the saved raw currency packets in chat so the layout can be checked.
+function info.DumpCurrencies()
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    LoadInfo()
+    local d = infoData[name]
+    local raw = d and d.currencyRaw
+    if (raw == nil or (raw.c1 == nil and raw.c2 == nil)) then
+        print(chat.header('InfoExporter'):append(chat.message('No currency packets captured yet. Open Main Menu > Status > Currencies and Currencies 2.')))
+        return
+    end
+    for _, key in ipairs({ 'c1', 'c2' }) do
+        if (raw[key]) then
+            print(chat.header('InfoExporter'):append(chat.message(key .. ' (' .. (#raw[key] / 2) .. ' bytes):')))
+            for i = 1, #raw[key], 64 do
+                print(raw[key]:sub(i, i + 63))
+            end
+        end
+    end
+end
+
+-- /info find <number> : searches the saved raw currency packets for a value you can see in the
+-- Status > Currencies menu (e.g. your Imperial Standing) and prints the matching byte offsets,
+-- so the layout table can be filled in with the right offset.
+function info.FindCurrencyValue(n)
+    n = tonumber(n)
+    if (n == nil) then
+        print(chat.header('InfoExporter'):append(chat.message('Usage: /info find <number>')))
+        return
+    end
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    LoadInfo()
+    local d = infoData[name]
+    local raw = d and d.currencyRaw
+    if (raw == nil) then
+        print(chat.header('InfoExporter'):append(chat.message('No currency packets captured yet. Open Status > Currencies and Currencies 2 first.')))
+        return
+    end
+    local found = 0
+    for _, key in ipairs({ 'c1', 'c2' }) do
+        local hex = raw[key]
+        if (hex) then
+            local bytes = {}
+            for i = 1, #hex, 2 do bytes[#bytes + 1] = tonumber(hex:sub(i, i + 1), 16) end
+            for off = 0, #bytes - 2 do
+                local u16 = bytes[off + 1] + bytes[off + 2] * 256
+                if (u16 == n) then
+                    found = found + 1
+                    print(chat.header('InfoExporter'):append(chat.message(string.format('%s: 0x%02X as uint16', key, off))))
+                end
+                if (off <= #bytes - 4) then
+                    local i32 = bytes[off + 1] + bytes[off + 2] * 256 + bytes[off + 3] * 65536 + bytes[off + 4] * 16777216
+                    if (i32 == n) then
+                        found = found + 1
+                        print(chat.header('InfoExporter'):append(chat.message(string.format('%s: 0x%02X as int32', key, off))))
+                    end
+                end
+            end
+        end
+    end
+    if (found == 0) then
+        print(chat.header('InfoExporter'):append(chat.message('Value ' .. n .. ' not found. Re-open Status > Currencies on this character and try again.')))
+    end
+end
+
+-- ===== /checkparam capture =====
+-- The server answers /checkparam <me> with chat lines (Accuracy, Evasion, etc.). While a short
+-- capture window is open, the non-chat lines that arrive are collected, cleaned and saved for
+-- the current character, then shown on the Status tab exactly as the game printed them.
+local captureUntil = 0
+local captureLines = {}
+local captureHide = false -- true while a periodic refresh capture is running: its lines are hidden from chat
+-- Player chat modes (say, shout, tell, party, linkshell, yell and their outgoing versions) are skipped.
+local ChatModes = { [1]=true,[2]=true,[3]=true,[4]=true,[5]=true,[9]=true,[10]=true,[11]=true,[12]=true,[13]=true,[15]=true,[27]=true,[28]=true }
+-- Labels (lowercase) from /checkparam that are not captured or shown.
+local CheckparamSkip = { ['defense'] = true, ['average item level'] = true }
+
+local function CleanLine(s)
+    s = s:gsub('[\30\31].', '')      -- color codes
+    s = s:gsub('\127.', '')          -- end-of-line marker the game adds (this was the stray trailing "1")
+    s = s:gsub('[^\32-\126]', '')    -- anything that isn't plain printable text
+    s = s:gsub('^%s+', '')
+    s = s:gsub('%s+$', '')
+    return s
+end
+
+function info.FinishCheckparam()
+    if (#captureLines == 0) then return end
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name == nil or name == '') then return end
+
+    LoadInfo()
+    local d = infoData[name] or { jobs = {}, combat = {}, magic = {}, crafts = {}, updated = os.time() }
+    d.checkparam = { lines = captureLines, updated = os.time() }
+    infoData[name] = d
+    infoSelected = infoSelected or name
+    SaveInfo()
+end
+
+local function BeginCapture(sendCommand, hideLines)
+    if (os.clock() < captureUntil) then return end -- already capturing
+    captureLines = {}
+    captureHide = (hideLines == true)
+    captureUntil = os.clock() + 2
+    info.FinishCheckparam:once(2.2)
+    if (sendCommand) then
+        AshitaCore:GetChatManager():QueueCommand(-1, '/checkparam <me>')
+    end
+end
+
+local function OnCheckparamText(e)
+    if (os.clock() >= captureUntil) then return end
+    if (ChatModes[(e.mode or 0) % 256]) then return end
+    local line = CleanLine(tostring(e.message or ''))
+    line = line:gsub('%.$', '') -- the game ends these lines with a period
+
+    -- /checkparam prints lines like "Primary Accuracy: 96 / Primary Attack: 120."
+    -- Split on "/" and keep only "Label: number" pieces, so battle messages etc. are ignored.
+    local matchedAny = false
+    for seg in line:gmatch('[^/]+') do
+        seg = seg:gsub('^%s+', '')
+        seg = seg:gsub('%s+$', '')
+        local label = seg:match('^([^:]+):')
+        if (label ~= nil) then label = label:gsub('%s+$', ''):lower() end
+        if (seg:match('^[%a%s\']+:%s*%-?%d')) then
+            matchedAny = true
+            if (not CheckparamSkip[label] and #captureLines < 30) then
+                captureLines[#captureLines + 1] = seg
+            end
+        end
+    end
+
+    -- The "<CharacterName>:" header line that /checkparam prints before the stats.
+    local isHeader = false
+    do
+        local nm = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+        local bare = CleanLine(tostring(e.message or '')):gsub('%.$', '')
+        if (nm ~= nil and nm ~= '' and bare:lower() == (nm .. ':'):lower()) then isHeader = true end
+    end
+
+    -- When hiding is on, the /checkparam lines are kept out of chat (they are still captured).
+    if ((matchedAny or isHeader) and captureHide) then
+        e.blocked = true
+    end
+end
+
+-- ===== end /checkparam capture =====
+
+-- ===== Reputation (fame) capture =====
+-- The client never stores fame as a number; the only way to read it is the fame-checker NPC in
+-- each city, whose dialogue changes with your level. This watches chat while you talk to them
+-- and records the level that matches what they said.
+local FameRegions = {
+    sandoria = 'San d\'Oria', bastok = 'Bastok', windurst = 'Windurst',
+    jeuno = 'Jeuno', norg = 'Norg (Tenshodo)',
+}
+local FameOrder = { 'sandoria', 'bastok', 'windurst', 'jeuno', 'norg' }
+
+-- Fame-checker NPC names (lowercase) -> region. NPC chat lines start with "Name : text".
+local FameNPCs = {
+    ['namonutice'] = 'sandoria', ['flaco'] = 'bastok', ['zabirego-hajigo'] = 'windurst',
+    ['mendi'] = 'jeuno', ['vaultimand'] = 'norg',
+}
+
+-- { region, level, lowercase fragment of what the NPC says, safe to use without knowing who is speaking }
+-- Fragments avoid the player name. A false in the last column means the same wording is shared with
+-- another NPC, so it only counts when the speaker's name is on the line.
+local FameLines = {
+    -- San d'Oria (Namonutice)
+    { 'sandoria', 1, 'expect me to learn the name of every recruit', true },
+    { 'sandoria', 2, 'then again, maybe not', true },
+    { 'sandoria', 3, 'that is a name i often hear', true },
+    { 'sandoria', 4, 'you have become well known in these parts', false },
+    { 'sandoria', 5, 'of you no ill is spoken', true },
+    { 'sandoria', 6, 'reputation sparkles', true },
+    { 'sandoria', 7, 'practically all of the kingdom has heard of you', true },
+    { 'sandoria', 8, 'every infant in his cradle knows your name', true },
+    { 'sandoria', 9, 'the people of san d\'oria, i humbly ask you', true },
+    -- Bastok (Flaco)
+    { 'bastok', 1, 'some kind of snail', true },
+    { 'bastok', 2, 'sounds familiar', false },
+    { 'bastok', 3, 'the people of bastok will come to recognize your efforts', true },
+    { 'bastok', 4, 'quite a few people are talking about the things', true },
+    { 'bastok', 5, 'a lot of people know', false },
+    { 'bastok', 6, 'everyone in this country knows your name', true },
+    { 'bastok', 7, 'very proud to have someone like you', true },
+    { 'bastok', 8, 'a hero to the people of bastok', true },
+    { 'bastok', 9, 'since you started off here in bastok', true },
+    -- Windurst (Zabirego-Hajigo)
+    { 'windurst', 1, 'try doing some missions for windurst', true },
+    { 'windurst', 2, 'was that the name of the', true },
+    { 'windurst', 3, 'that people are starting to talk about', true },
+    { 'windurst', 4, 'heard some guys talking about you', true },
+    { 'windurst', 5, 'aren\'t many windurstians who don\'t know that name', true },
+    { 'windurst', 6, 'bards in the land are singing', true },
+    { 'windurst', 7, 'tales of your feats', true },
+    { 'windurst', 8, 'a day doesn\'t go by when i fail to hear a tale', true },
+    { 'windurst', 9, 'hero of windurst in my presence', true },
+    -- Jeuno (Mendi). Level 4 has no known distinctive wording, so it can't be detected.
+    { 'jeuno', 1, 'you call yourself', true },
+    { 'jeuno', 1, 'few in this town have heard of you', true },
+    { 'jeuno', 2, 'travelers in a tavern', true },
+    { 'jeuno', 3, 'you have become well known in these parts', false },
+    { 'jeuno', 5, 'a good deal of people here in jeuno', true },
+    { 'jeuno', 6, 'growing reputation precedes you', true },
+    { 'jeuno', 7, 'literally everyone in jeuno knows your name', true },
+    { 'jeuno', 8, 'saintlike service to jeuno', true },
+    { 'jeuno', 9, 'emerged as a hero to the people of jeuno', true },
+    -- Norg / Tenshodo (Vaultimand)
+    { 'norg', 1, 'never heard of ya', true },
+    { 'norg', 2, 'mighta hearda somebody', true },
+    { 'norg', 3, 'wait a minute, i reme', true },
+    { 'norg', 4, 'measly insect', true },
+    { 'norg', 5, 'me mateys', true },
+    { 'norg', 6, 'hardly a soul in norg', true },
+}
+
+-- Returns region, level for a cleaned, lowercased chat line, or nil.
+local function MatchFame(lower)
+    local speaker = lower:match('^%s*([^:]-)%s*:')
+    local region = speaker and FameNPCs[speaker] or nil
+
+    for _, f in ipairs(FameLines) do
+        local allowed
+        if (region ~= nil) then
+            allowed = (f[1] == region)  -- speaker known: only that city's lines count
+        else
+            allowed = f[4]              -- speaker unknown: only wording that is unique to one city
+        end
+        if (allowed and lower:find(f[3], 1, true)) then
+            return f[1], f[2]
+        end
+    end
+    return nil
+end
+
+function info.SaveFame(region, level)
+    CheckCharacter()
+    if (fameSeen[region] == level) then return end
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name == nil or name == '') then return end
+
+    LoadInfo()
+    local d = infoData[name] or { jobs = {}, combat = {}, magic = {}, crafts = {}, updated = os.time() }
+    d.fame = d.fame or {}
+    d.fame[region] = { level = level, updated = os.time() }
+    infoData[name] = d
+    infoSelected = infoSelected or name
+    SaveInfo()
+    fameSeen[region] = level
+end
+
+local function OnFameText(e)
+    if (ChatModes[(e.mode or 0) % 256]) then return end
+    local line = CleanLine(tostring(e.message or ''))
+    if (line == '') then return end
+    local region, level = MatchFame(line:lower())
+    if (region ~= nil) then
+        pcall(info.SaveFame, region, level)
+    end
+end
+-- ===== end reputation capture =====
+
+local unpackFn = table.unpack or unpack
+
+-- Items counted from your bags and added onto the matching stored currency.
+-- Item IDs are from memory (Beastmen's Seal = 1126, Kindred's Seal = 1127); verify on first run.
+local BagCurrencyItems = {
+    [1126] = 'Beastmen\'s Seals',
+    [1127] = 'Kindred\'s Seals',
+}
+
+-- Current gil: it sits in slot 0 of the inventory container. Returns nil if unavailable.
+local function GetGil()
+    local it = AshitaCore:GetMemoryManager():GetInventory():GetContainerItem(0, 0)
+    if (it ~= nil and type(it.Count) == 'number') then return it.Count end
+    return nil
+end
+
+-- Scans every bag the client exposes and returns { [currency label] = count }.
+local function CountBagCurrencies()
+    local inv = AshitaCore:GetMemoryManager():GetInventory()
+    local found = {}
+    for container = 0, 12 do
+        if (container ~= 3) then -- skip the temporary container
+            local max = inv:GetContainerCountMax(container)
+            for slot = 0, max do
+                local it = inv:GetContainerItem(container, slot)
+                if (it ~= nil) then
+                    local label = BagCurrencyItems[it.Id]
+                    if (label ~= nil) then
+                        found[label] = (found[label] or 0) + (it.Count or 0)
+                    end
+                end
+            end
+        end
+    end
+    return found
+end
+
+-- Calls the first working method from `names` on obj (with any extra args) and returns its
+-- numeric result, or 0 if none work. A wrong method name never throws.
+local function SafeCall(obj, names, ...)
+    if (obj == nil) then return 0 end
+    local args = { ... }
+    for _, n in ipairs(names) do
+        local ok, v = pcall(function()
+            local m = obj[n]
+            if (type(m) == 'function') then return m(obj, unpackFn(args)) end
+            return nil
+        end)
+        if (ok and type(v) == 'number') then return v end
+    end
+    return 0
+end
+
+-- Reads a value from an Ashita skill object, trying each candidate name as a
+-- method first and then as a plain field. Returns 0 if none work, so a wrong
+-- name never throws and unloads the addon.
+local function SkillField(obj, names)
+    if (obj == nil) then return 0 end
+    for _, n in ipairs(names) do
+        local ok, v = pcall(function()
+            local m = obj[n]
+            if (type(m) == 'function') then return m(obj) end
+            return m
+        end)
+        if (ok and v ~= nil) then
+            if (type(v) == 'boolean') then return v and 1 or 0 end
+            if (type(v) == 'number') then return v end
+        end
+    end
+    return 0
+end
+
+-- ===== Warps =====
+-- Gate crystals (obtained by examining the Telepoint once). The game gives addons no reliable way
+-- to read these, so they are marked by hand: /crystal <name> toggles one, e.g. /crystal altep.
+local GateCrystals = {
+    { key = 'holla', level = 36,   label = 'Teleport-Holla',   tip = 'Examine the Telepoint in La Theine Plateau (K-8) once to get the Holla gate crystal.' },
+    { key = 'dem', level = 36,     label = 'Teleport-Dem',     tip = 'Examine the Telepoint in Konschtat Highlands (I-7) once to get the Dem gate crystal.' },
+    { key = 'mea', level = 36,     label = 'Teleport-Mea',     tip = 'Examine the Telepoint in Tahrongi Canyon (I-5) once to get the Mea gate crystal.' },
+    { key = 'altep', level = 38,   label = 'Teleport-Altep',  tip = 'Examine the Telepoint in Eastern Altepa Desert (G-6) once to get the Altepa gate crystal.' },
+    { key = 'yhoat', level = 38,   label = 'Teleport-Yhoat', tip = 'Examine the Telepoint in Yhoator Jungle (F-9) once to get the Yhoator gate crystal.' },
+    { key = 'vahzl', level = 42,   label = 'Teleport-Vahzl',   tip = 'Examine the Telepoint in Xarcabard (H-8) once to get the Vahzl gate crystal.' },
+}
+
+-- Outpost warps. The game gives addons no way to read which supply runs are done, so these are
+-- marked by hand: /outpost <region> toggles one. Region zones are from the BG wiki outpost list.
+local OutpostRegions = {
+    { key = 'aragoneu', index = 7,    region = 'Aragoneu',               zone = 'Meriphataud Mountains', level = '25 (Jeuno 15)' },
+    { key = 'derfland', index = 4,    region = 'Derfland',               zone = 'Pashhow Marshlands', level = '25 (Jeuno 15)' },
+    { key = 'elshimolow', index = 14,  region = 'Elshimo Lowlands',       zone = 'Yuhtunga Jungle', level = '35 (Jeuno 25)' },
+    { key = 'elshimoup', index = 15,   region = 'Elshimo Uplands',        zone = 'Yhoator Jungle', level = '45 (Jeuno 35)' },
+    { key = 'fauregandi', index = 8,  region = 'Fauregandi',             zone = 'Beaucedine Glacier', level = '35 (Jeuno 35)' },
+    { key = 'gustaberg', index = 3,   region = 'Gustaberg',              zone = 'North Gustaberg', level = '20 (Jeuno 10)' },
+    { key = 'kolshushu', index = 6,   region = 'Kolshushu',              zone = 'Buburimu Peninsula', level = '20 (Jeuno 10)' },
+    { key = 'kuzotz', index = 12,      region = 'Kuzotz',                 zone = 'Eastern Altepa Desert', level = '40 (Jeuno 30)' },
+    { key = 'litelor', index = 11,     region = 'Li\'Telor',              zone = 'The Sanctuary of Zi\'Tah', level = '35 (Jeuno 25)' },
+    { key = 'norvallen', index = 2,   region = 'Norvallen',              zone = 'Jugner Forest', level = '25 (Jeuno 15)' },
+    { key = 'qufim', index = 10,       region = 'Qufim',                  zone = 'Qufim Island', level = '25 (Jeuno 15)' },
+    { key = 'ronfaure', index = 0,    region = 'Ronfaure',               zone = 'West Ronfaure', level = '20 (Jeuno 10)' },
+    { key = 'sarutabaruta', index = 5,region = 'Sarutabaruta',           zone = 'West Sarutabaruta', level = '20 (Jeuno 10)' },
+    { key = 'tavnazian', index = 18,   region = 'Tavnazian Archipelago',  zone = 'Lufaise Meadows', level = '30 (Jeuno 30)',
+      tip = 'The supply run needs Promathia Mission 3-5 completed. Warping from Jeuno also needs the Sheltering Doubt quest.' },
+    { key = 'valdeaunia', index = 9,  region = 'Valdeaunia',             zone = 'Xarcabard', level = '40 (Jeuno 40)' },
+    { key = 'vollbow', index = 13,     region = 'Vollbow',                zone = 'Cape Teriggan', level = '65 (Jeuno 50)' },
+    { key = 'zulkheim', index = 1,    region = 'Zulkheim',               zone = 'Valkurm Dunes', level = '20 (Jeuno 10)' },
+}
+
+-- ===== Conquest control =====
+-- Who controls each region arrives in packet 0x05E (the map's Region Info). It is the same for
+-- every character, so it is saved in its own file rather than in a character's entry.
+local conquestFile = infoDir .. '\\conquest.lua'
+local conquest = { owners = {}, updated = 0 }
+local ControlNames = { [0] = 'Neutral', 'San d\'Oria', 'Bastok', 'Windurst', 'Beastmen', [255] = 'Jeuno' }
+
+local function LoadConquest()
+    local saved = ReadInfo(conquestFile)
+    if (type(saved) == 'table' and type(saved.owners) == 'table') then conquest = saved end
+end
+
+local function SaveConquest()
+    ashita.fs.create_dir(infoDir)
+    local f = io.open(conquestFile, 'w')
+    if (not f) then return end
+    f:write('return ' .. Serialize(conquest))
+    f:close()
+end
+
+local function OnConquestPacket(e)
+    if (e.id ~= 0x05E or type(e.data) ~= 'string') then return end
+    local owners, changed = {}, false
+    for _, o in ipairs(OutpostRegions) do
+        -- Region entries are 4 bytes each from 0x1A; the owner is the 4th byte.
+        local v = e.data:byte(0x1A + o.index * 4 + 3 + 1)
+        if (v == nil) then return end -- packet too short
+        owners[o.key] = v
+        if (conquest.owners[o.key] ~= v) then changed = true end
+    end
+    local now = os.time()
+    -- This packet can repeat often, so only write when something changed or the save is 5 minutes old.
+    local write = changed or (now - (conquest.updated or 0) > 300)
+    if (write) then
+        conquest = { owners = owners, updated = now }
+        SaveConquest()
+    end
+end
+-- ===== end conquest control =====
+
+-- /crystal <name> : toggles whether you have that gate crystal (teleport) unlocked.
+function info.ToggleCrystal(words)
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name == nil or name == '') then return end
+    local want = table.concat(words or {}, ''):lower():gsub('[^%a]', '')
+    if (want == 'all') then
+        LoadInfo()
+        local d = infoData[name] or { jobs = {}, combat = {}, magic = {}, crafts = {}, updated = os.time() }
+        d.warps = d.warps or {}
+        for _, c in ipairs(GateCrystals) do d.warps[c.key] = true end
+        infoData[name] = d
+        infoSelected = infoSelected or name
+        SaveInfo()
+        print(chat.header('InfoExporter'):append(chat.message('All teleports marked Yes.')))
+        return
+    end
+    local aliases = { altepa = 'altep', yhoator = 'yhoat' }
+    want = aliases[want] or want
+    local match
+    for _, c in ipairs(GateCrystals) do
+        if (want ~= '' and c.key == want) then match = c end
+    end
+    if (match == nil) then
+        print(chat.header('InfoExporter'):append(chat.message('Usage: /crystal <holla|dem|mea|altep|yhoat|vahzl|all>')))
+        return
+    end
+    LoadInfo()
+    local d = infoData[name] or { jobs = {}, combat = {}, magic = {}, crafts = {}, updated = os.time() }
+    d.warps = d.warps or {}
+    d.warps[match.key] = (not d.warps[match.key]) or nil
+    infoData[name] = d
+    infoSelected = infoSelected or name
+    SaveInfo()
+    print(chat.header('InfoExporter'):append(chat.message(match.label .. ': ' .. (d.warps[match.key] and 'Yes' or 'No'))))
+end
+
+-- /outpost <region> : toggles whether you have that outpost warp unlocked.
+function info.ToggleOutpost(words)
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name == nil or name == '') then return end
+    local want = table.concat(words or {}, ''):lower():gsub('[^%a]', '')
+    if (want == 'all') then
+        LoadInfo()
+        local d = infoData[name] or { jobs = {}, combat = {}, magic = {}, crafts = {}, updated = os.time() }
+        d.outposts = d.outposts or {}
+        for _, o in ipairs(OutpostRegions) do d.outposts[o.key] = true end
+        infoData[name] = d
+        infoSelected = infoSelected or name
+        SaveInfo()
+        print(chat.header('InfoExporter'):append(chat.message('All outpost warps marked Yes.')))
+        return
+    end
+    local match, count = nil, 0
+    for _, o in ipairs(OutpostRegions) do
+        local full = o.region:lower():gsub('[^%a]', '')
+        if (want ~= '' and (full == want or full:sub(1, #want) == want or o.key == want)) then
+            match = match or o
+            count = count + 1
+            if (full == want or o.key == want) then match, count = o, 1; break end
+        end
+    end
+    if (match == nil or count > 1) then
+        print(chat.header('InfoExporter'):append(chat.message('Usage: /outpost <region>   e.g. /outpost ronfaure, /outpost elshimo lowlands')))
+        return
+    end
+    LoadInfo()
+    local d = infoData[name] or { jobs = {}, combat = {}, magic = {}, crafts = {}, updated = os.time() }
+    d.outposts = d.outposts or {}
+    d.outposts[match.key] = (not d.outposts[match.key]) or nil
+    infoData[name] = d
+    infoSelected = infoSelected or name
+    SaveInfo()
+    print(chat.header('InfoExporter'):append(chat.message(match.region .. ' outpost warp: ' .. (d.outposts[match.key] and 'Yes' or 'No'))))
+end
+
+local ScanKeyItems = nil -- defined with the Key Items tab below; CollectInfo calls it to save key items
+
+function info.CollectInfo()
+    CheckCharacter()
+    local mem = AshitaCore:GetMemoryManager()
+    local player = mem:GetPlayer()
+    local name = mem:GetParty():GetMemberName(0)
+    if (name == nil or name == '' or player:GetMainJobLevel() == 0) then return end
+
+    local d = { jobs = {}, combat = {}, magic = {}, crafts = {}, updated = os.time() }
+
+    for id in pairs(JobNames) do d.jobs[id] = player:GetJobLevel(id) end
+
+    -- Status snapshot (stats include whatever gear/buffs are active right now).
+    local st = {
+        hp = SafeCall(player, { 'GetHPMax' }),
+        mp = SafeCall(player, { 'GetMPMax' }),
+        mainjob = SafeCall(player, { 'GetMainJob' }),
+        mainlvl = SafeCall(player, { 'GetMainJobLevel' }),
+        subjob = SafeCall(player, { 'GetSubJob' }),
+        sublvl = SafeCall(player, { 'GetSubJobLevel' }),
+        atk = SafeCall(player, { 'GetAttack' }),
+        def = SafeCall(player, { 'GetDefense' }),
+        exp = SafeCall(player, { 'GetExpCurrent' }),
+        expmax = SafeCall(player, { 'GetExpNeeded' }),
+        stats = {}, mods = {}, resist = {},
+    }
+    for i = 0, 6 do
+        st.stats[i + 1] = SafeCall(player, { 'GetStat' }, i)
+        st.mods[i + 1] = SafeCall(player, { 'GetStatsModifiers', 'GetStatModifier', 'GetStatMod' }, i)
+    end
+    for i = 0, 7 do
+        st.resist[i + 1] = SafeCall(player, { 'GetResist' }, i)
+    end
+    d.status = st
+
+    -- Home nation, rank (1-10) and rank points. Method names are from memory; see SafeCall.
+    d.rank = {
+        nation = SafeCall(player, { 'GetNation' }),
+        rank = SafeCall(player, { 'GetRank' }),
+        points = SafeCall(player, { 'GetRankPoints' }),
+    }
+
+    local okBags, bags = pcall(CountBagCurrencies)
+    if (okBags) then d.bagSeals = bags end
+
+    local okGil, gil = pcall(GetGil)
+    if (okGil and type(gil) == 'number') then d.gil = gil end
+
+    for id in pairs(CombatSkills) do
+        local s = player:GetCombatSkill(id)
+        d.combat[id] = { SkillField(s, { 'GetSkill', 'Skill' }), SkillField(s, { 'GetCapped', 'IsCapped', 'Capped' }) }
+    end
+    for id in pairs(MagicSkills) do
+        local s = player:GetCombatSkill(id)
+        d.magic[id] = { SkillField(s, { 'GetSkill', 'Skill' }), SkillField(s, { 'GetCapped', 'IsCapped', 'Capped' }) }
+    end
+    for id in pairs(CraftSkills) do
+        local s = player:GetCraftSkill(id - 48)
+        d.crafts[id] = { SkillField(s, { 'GetSkill', 'Skill' }), SkillField(s, { 'GetRank', 'Rank' }), SkillField(s, { 'GetCapped', 'IsCapped', 'Capped' }) }
+    end
+
+    LoadInfo() -- merge with other characters saved by other sessions
+
+    -- Currencies only arrive via packets, so carry over whatever was saved/captured before.
+    local prev = infoData[name]
+
+    -- If the client returned empty status data (e.g. mid-zone), keep the last good snapshot.
+    if (d.status.hp == 0 and prev and prev.status) then
+        d.status = prev.status
+    end
+
+    -- If the bag scan failed this time, keep the last saved counts.
+    if (d.bagSeals == nil and prev) then d.bagSeals = prev.bagSeals end
+    if (d.gil == nil and prev) then d.gil = prev.gil end
+
+    -- /checkparam output arrives asynchronously after this runs, so carry the last saved copy over.
+    if (prev) then d.checkparam = prev.checkparam end
+
+    -- Reputation is only learned from fame-checker NPC dialogue, so carry the saved levels over.
+    if (prev) then d.fame = prev.fame end
+
+    -- Reset timers (/testyourmite etc.) are only set by their commands, so always carry them over.
+    if (prev) then d.resets = prev.resets end
+
+    -- Which Eco Warrior nations are done is also only set by commands.
+    if (prev) then d.eco = prev.eco end
+
+    -- The EXP boost tracker is filled from packets, so carry it over.
+    if (prev) then d.dedication = prev.dedication end
+
+    -- Outpost warps are marked by hand, so always carry them over.
+    if (prev) then d.outposts = prev.outposts end
+
+    -- Gate crystals are marked by hand, so always carry them over.
+    if (prev) then d.warps = prev.warps end
+
+    -- Quest/mission logs arrive by packet, so always carry them over.
+    if (prev) then d.logFlags = prev.logFlags end
+
+    -- Key items: scan now. If the scan finds nothing (client not ready yet), keep the last saved list.
+    local okKi, kiIds = false, nil
+    if (ScanKeyItems ~= nil) then okKi, kiIds = pcall(ScanKeyItems) end
+    if (okKi and type(kiIds) == 'table' and #kiIds > 0) then
+        d.keyitems = { ids = kiIds, updated = os.time() }
+    elseif (prev) then
+        d.keyitems = prev.keyitems
+    end
+
+    -- A rank of 0 means the lookup returned nothing, so keep the last good value.
+    if (d.rank.rank == 0 and prev and prev.rank) then d.rank = prev.rank end
+
+    d.currencies = {}
+    d.currencyRaw = {}
+    for _, key in ipairs({ 'c1', 'c2' }) do
+        d.currencies[key] = currencyCache[key] or (prev and prev.currencies and prev.currencies[key]) or nil
+        d.currencyRaw[key] = currencyRaw[key] or (prev and prev.currencyRaw and prev.currencyRaw[key]) or nil
+    end
+
+    infoData[name] = d
+    infoSelected = infoSelected or name
+    SaveInfo()
+end
+
+local function DrawSkillTable(id, names, data, isCraft)
+    if (imgui.BeginTable(id, isCraft and 4 or 3, ImGuiTableFlags_RowBg)) then
+        imgui.TableSetupColumn('Skill')
+        imgui.TableSetupColumn('Level')
+        if (isCraft) then imgui.TableSetupColumn('Rank') end
+        imgui.TableSetupColumn('Maxed')
+        imgui.TableHeadersRow()
+
+        for _, sid in ipairs(SortedKeys(names)) do
+            local e = data and data[sid]
+            imgui.TableNextRow()
+            imgui.TableSetColumnIndex(0)
+            imgui.Text(names[sid])
+            imgui.TableSetColumnIndex(1)
+            imgui.Text(e and tostring(e[1]) or '-')
+            if (isCraft) then
+                imgui.TableSetColumnIndex(2)
+                imgui.Text(e and CraftRanks[e[2]] or '-')
+            end
+
+            -- Capped flag is the last saved value: index 2 for combat/magic, 3 for crafts.
+            imgui.TableSetColumnIndex(isCraft and 3 or 2)
+            if (e == nil) then
+                imgui.Text('-')
+            elseif ((e[isCraft and 3 or 2] or 0) ~= 0) then
+                imgui.TextColored({ 0.4, 1.0, 0.4, 1.0 }, 'Yes')
+            else
+                imgui.Text('No')
+            end
+        end
+        imgui.EndTable()
+    end
+end
+
+local StatNames = { 'STR', 'DEX', 'VIT', 'AGI', 'INT', 'MND', 'CHR' }
+local ResistNames = { 'Fire', 'Ice', 'Wind', 'Earth', 'Lightning', 'Water', 'Light', 'Dark' }
+
+local function StatRow(label, value)
+    imgui.TableNextRow()
+    imgui.TableSetColumnIndex(0); imgui.Text(label)
+    imgui.TableSetColumnIndex(1); imgui.Text(value)
+end
+
+local function FormatNumber(n)
+    local s = tostring(math.floor(n))
+    local out = s:reverse():gsub('(%d%d%d)', '%1,'):reverse()
+    return (out:gsub('^,', ''))
+end
+
+-- ===== EXP boost (Dedication) tracker =====
+-- Works the same way as the Metrics addon (github.com/RaraProjects/metrics): the game does not
+-- say how much bonus is left, so the item is noticed when you use it, and the bonus part of each
+-- EXP / limit point message is added up until the item's cap. Item values are Metrics' values.
+local DEDICATION_BUFF = 249
+local DedicationItems = {
+    [8191]  = { name = 'Tales', rate = 75,  max = 10000 },
+    [15761] = { name = 'Chariot',     rate = 100, max = 4000 },
+    [15762] = { name = 'Empress',     rate = 50,  max = 1000 },
+    [15763] = { name = 'Emperor',     rate = 75,  max = 2250 },
+    [15793] = { name = 'Anniversary', rate = 100, max = 3000 },
+}
+local ExpScrolls = { [4247] = true, [4248] = true, [4249] = true } -- scroll EXP is never boosted
+local ExpMessages = { [8] = true, [253] = true, [371] = true, [372] = true }
+local skipExpUntil = 0
+
+-- EXP/hr for the bottom bar: everything gained since the streak began. A streak ends after
+-- 10 minutes without a gain, or when you switch characters.
+local rate = { total = 0, first = 0, last = 0, name = nil }
+
+local function RecordExpGain(xp)
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    local now = os.time()
+    if (rate.name ~= name or now - rate.last > 600) then
+        rate.total, rate.first, rate.name = 0, now, name
+    end
+    rate.total = rate.total + xp
+    rate.last = now
+end
+
+local function ExpPerHour()
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    local now = os.time()
+    if (rate.name ~= name or now - rate.last > 600) then return 0 end
+    return math.floor(rate.total / math.max(now - rate.first, 60) * 3600)
+end
+local buffMissingSince = nil
+local lastBuffCheck = 0
+local buffSettledAt = os.clock() + 60 -- buffs are not trusted until this time (load, login, zoning)
+
+local function HasDedication()
+    local ok, res = pcall(function()
+        for _, b in pairs(AshitaCore:GetMemoryManager():GetPlayer():GetBuffs()) do
+            if (b == DEDICATION_BUFF) then return true end
+        end
+        return false
+    end)
+    return ok and res == true
+end
+
+-- Reads `len` bits, least significant first, starting `pos` bits into the packet.
+local function ReadBits(data, pos, len)
+    local v = 0
+    for i = 0, len - 1 do
+        local p = pos + i
+        local byte = data:byte(math.floor(p / 8) + 1) or 0
+        if (math.floor(byte / 2 ^ (p % 8)) % 2 == 1) then v = v + 2 ^ i end
+    end
+    return v
+end
+
+-- Loads the file and returns the current character's entry and name.
+local function CurrentEntry()
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name == nil or name == '') then return nil end
+    LoadInfo()
+    local d = infoData[name] or { jobs = {}, combat = {}, magic = {}, crafts = {}, updated = os.time() }
+    return d, name
+end
+
+-- 0x028 = action (tells us which item you used), 0x02D = EXP / limit points gained.
+local function OnExpBoostPacket(e)
+    if (e.id == 0x00A or e.id == 0x00B) then -- zoning: give the buffs time to come back
+        buffSettledAt = os.clock() + 60
+        buffMissingSince = nil
+        return
+    end
+    if ((e.id ~= 0x028 and e.id ~= 0x02D) or type(e.data) ~= 'string') then return end
+    pcall(function()
+        local me = AshitaCore:GetMemoryManager():GetParty():GetMemberServerId(0)
+        if (e.id == 0x028) then
+            if (ReadBits(e.data, 40, 32) ~= me or ReadBits(e.data, 82, 4) ~= 5) then return end -- 5 = item used
+            local itemId = ReadBits(e.data, 86, 32)
+            if (ExpScrolls[itemId]) then skipExpUntil = os.clock() + 5 end
+            local item = DedicationItems[itemId]
+            if (item == nil) then return end
+            local d, name = CurrentEntry()
+            if (d == nil) then return end
+            d.dedication = { name = item.name, rate = item.rate, max = item.max, got = 0 }
+            infoData[name] = d
+            buffMissingSince = nil
+            SaveInfo()
+            return
+        end
+
+        if (ReadBits(e.data, 32, 32) ~= me and ReadBits(e.data, 64, 32) ~= me) then return end
+        if (not ExpMessages[ReadBits(e.data, 192, 16)]) then return end
+        if (os.clock() < skipExpUntil) then skipExpUntil = 0 return end
+        local xp = ReadBits(e.data, 128, 32)
+        RecordExpGain(xp)
+        local d = CurrentEntry()
+        local boost = d and d.dedication
+        if (boost == nil) then return end
+        local bonus = xp - math.floor(xp / (1 + boost.rate / 100))
+        boost.got = math.min(boost.got + bonus, boost.max)
+        SaveInfo()
+    end)
+end
+
+-- The tracked item is saved in char_info.lua, so it is still there after logging off. It is only
+-- forgotten when you have been fully in the world and the buff has stayed gone. Nothing is
+-- forgotten at character select, while zoning, or in the first minute after logging in.
+local function CheckDedicationBuff()
+    if (os.clock() - lastBuffCheck < 1) then return end
+    lastBuffCheck = os.clock()
+
+    local mem = AshitaCore:GetMemoryManager()
+    local ok, inWorld = pcall(function()
+        return mem:GetPlayer():GetLoginStatus() == 2 and mem:GetPlayer():GetMainJobLevel() > 0
+    end)
+    if (not ok or not inWorld) then
+        buffSettledAt = os.clock() + 60
+        buffMissingSince = nil
+        return
+    end
+
+    local name = mem:GetParty():GetMemberName(0)
+    local d = name and infoData[name]
+    if (os.clock() < buffSettledAt or d == nil or d.dedication == nil or HasDedication()) then
+        buffMissingSince = nil
+        return
+    end
+    if (buffMissingSince == nil or buffMissingSince.name ~= name) then
+        buffMissingSince = { name = name, at = os.clock() }
+    elseif (os.clock() - buffMissingSince.at > 30) then
+        local cur = CurrentEntry()
+        if (cur ~= nil and cur.dedication ~= nil) then
+            cur.dedication = nil
+            SaveInfo()
+        end
+        buffMissingSince = nil
+    end
+end
+
+local DedicationShortNames = { tales = 8191, chariot = 15761, empress = 15762, emperor = 15763, anniversary = 15793 }
+
+-- /info exp <item> <amount left> : sets the tracker by hand. /info exp clear : removes it.
+function info.SetExpBoost(which, left)
+    local function say(msg) print(chat.header('InfoExporter'):append(chat.message(msg))) end
+    which = (which or ''):lower()
+    local item = DedicationItems[DedicationShortNames[which] or 0]
+    local amount = tonumber(((left or ''):gsub(',', '')))
+    if (which ~= 'clear' and (item == nil or amount == nil or amount < 0 or amount > item.max)) then
+        if (item ~= nil) then
+            say('Amount left for ' .. item.name .. ' must be from 0 to ' .. item.max .. '.')
+        else
+            say('Usage: /info exp <tales|chariot|empress|emperor|anniversary> <amount left>   or   /info exp clear')
+        end
+        return
+    end
+    local d, name = CurrentEntry()
+    if (d == nil) then return end
+    if (which == 'clear') then
+        d.dedication = nil
+    else
+        d.dedication = { name = item.name, rate = item.rate, max = item.max, got = item.max - math.floor(amount) }
+    end
+    infoData[name] = d
+    infoSelected = infoSelected or name
+    buffMissingSince = nil
+    SaveInfo()
+    say(which == 'clear' and 'EXP boost tracker cleared.' or (item.name .. ' set: ' .. math.floor(amount) .. ' bonus EXP left.'))
+end
+
+-- Drawn on the Status tab under the job and level.
+local function DrawExpBoost(d)
+    local isMe = (infoSelected == AshitaCore:GetMemoryManager():GetParty():GetMemberName(0))
+    local boost = d.dedication
+    if (boost == nil) then
+        if (isMe and HasDedication()) then
+            imgui.TextDisabled('EXP boost active, item unknown (used while the addon was not loaded).')
+        end
+        return
+    end
+    imgui.TextUnformatted(string.format('%s (+%d%% EXP)', boost.name, boost.rate))
+    imgui.ProgressBar(boost.got / boost.max, { -1, 0 }, string.format('%s / %s bonus used, %s left',
+        FormatNumber(boost.got), FormatNumber(boost.max), FormatNumber(boost.max - boost.got)))
+end
+-- ===== end EXP boost tracker =====
+
+local function DrawStatus(d)
+    local s = d.status
+    if (s == nil) then
+        imgui.TextDisabled('No data yet. Run /info on this character.')
+        return
+    end
+
+    local job = (JobNames[s.mainjob] or '?') .. ' ' .. tostring(s.mainlvl or 0)
+    if ((s.subjob or 0) > 0) then
+        job = job .. ' / ' .. (JobNames[s.subjob] or '?') .. ' ' .. tostring(s.sublvl or 0)
+    end
+    imgui.Text(job)
+    if ((s.expmax or 0) > 0) then
+        imgui.SameLine()
+        imgui.Text('   EXP ' .. tostring(s.exp or 0) .. '/' .. tostring(s.expmax) .. '  TNL ' .. tostring(s.expmax - (s.exp or 0)))
+    end
+    DrawExpBoost(d)
+    imgui.Separator()
+
+    -- /checkparam <me> details (accuracy, evasion, etc.), shown to the right of the stats.
+    local params = {}
+    local cp = d.checkparam
+    if (cp ~= nil and cp.lines ~= nil) then
+        for _, line in ipairs(cp.lines) do
+            local label, value = line:match('^(.-)%s*:%s*(.+)$')
+            if (not (label ~= nil and CheckparamSkip[label:lower()])) then
+                params[#params + 1] = { label = label, value = value, line = line }
+            end
+        end
+    end
+
+    if (imgui.BeginTable('statuslayout', (#params > 0) and 2 or 1)) then
+    imgui.TableNextRow()
+    imgui.TableSetColumnIndex(0)
+    if (imgui.BeginTable('status', 2, ImGuiTableFlags_RowBg)) then
+        StatRow('HP', tostring(s.hp or 0))
+        StatRow('MP', tostring(s.mp or 0))
+        for i, n in ipairs(StatNames) do
+            local base = (s.stats and s.stats[i]) or 0
+            local mod = (s.mods and s.mods[i]) or 0
+            local txt = tostring(base)
+            if (mod ~= 0) then
+                txt = txt .. (mod > 0 and ' +' or ' ') .. tostring(mod)
+            end
+            StatRow(n, txt)
+        end
+        StatRow('Attack', tostring(s.atk or 0))
+        StatRow('Defense', tostring(s.def or 0))
+        imgui.EndTable()
+    end
+
+    if (#params > 0) then
+        imgui.TableSetColumnIndex(1)
+        if (imgui.BeginTable('checkparam', 2, ImGuiTableFlags_RowBg)) then
+            for _, p in ipairs(params) do
+                if (p.label ~= nil and p.label ~= '' and p.value ~= nil) then
+                    StatRow(p.label, p.value)
+                else
+                    StatRow(p.line, '')
+                end
+            end
+            imgui.EndTable()
+        end
+    end
+    imgui.EndTable()
+    end
+
+    imgui.Spacing()
+    imgui.Text('Resistances')
+    imgui.Separator()
+    if (imgui.BeginTable('resist', 2, ImGuiTableFlags_RowBg)) then
+        for i, n in ipairs(ResistNames) do
+            StatRow(n, tostring((s.resist and s.resist[i]) or 0))
+        end
+        imgui.EndTable()
+    end
+end
+
+-- Draws one currency table, listing only values that are not 0. Returns how many rows were shown.
+local function DrawCurrencyTable(id, layout, values, extra, gil)
+    local shown = 0
+    if (imgui.BeginTable(id, 2, ImGuiTableFlags_RowBg)) then
+        for _, f in ipairs(layout) do
+            local stored = values and values[f[3]] or 0
+            local inBags = extra and extra[f[3]] or 0
+            local v = stored + inBags
+            if (v ~= 0) then
+                imgui.TableNextRow()
+                imgui.TableSetColumnIndex(0); imgui.Text(f[3])
+                imgui.TableSetColumnIndex(1)
+                if (inBags ~= 0) then
+                    imgui.Text(tostring(v) .. '  (' .. tostring(stored) .. ' stored + ' .. tostring(inBags) .. ' in bags)')
+                else
+                    imgui.Text(tostring(v))
+                end
+                shown = shown + 1
+            end
+        end
+        if (gil ~= nil) then
+            StatRow('Gil', FormatNumber(gil))
+        end
+        imgui.EndTable()
+    end
+    return shown
+end
+
+local function DrawCurrencies(d)
+    local cur = d.currencies or {}
+    local raw = d.currencyRaw or {}
+
+    local bags = d.bagSeals or {}
+
+    -- Currencies 1 and Currencies 2 are shown together in one list, gil last.
+    local layout, values = {}, {}
+    for _, f in ipairs(Currencies1) do layout[#layout + 1] = f end
+    for _, f in ipairs(Currencies2) do layout[#layout + 1] = f end
+    for _, key in ipairs({ 'c1', 'c2' }) do
+        for label, v in pairs(cur[key] or {}) do values[label] = v end
+    end
+    -- Re-decode from the saved raw packets so newly added layout entries show immediately,
+    -- without having to reopen the Currencies menu in game.
+    local layouts = { c1 = Currencies1, c2 = Currencies2 }
+    for key, lay in pairs(layouts) do
+        local hex = raw[key]
+        if (hex) then
+            pcall(function()
+                local bin = hex:gsub('%x%x', function(h) return string.char(tonumber(h, 16)) end)
+                for _, f in ipairs(lay) do
+                    local v = struct.unpack(f[2], bin, f[1] + 1)
+                    if (v ~= nil) then values[f[3]] = v end
+                end
+            end)
+        end
+    end
+
+    local hasData = (raw.c1 ~= nil or raw.c2 ~= nil or next(bags) ~= nil)
+    if (not hasData) then
+        imgui.TextDisabled('No data yet. Open Main Menu > Status > Currencies and Currencies 2 on this character.')
+    else
+        if (raw.c1 == nil) then
+            imgui.TextDisabled('Currencies menu not opened yet: showing bag items only.')
+        end
+    end
+
+    local shown = DrawCurrencyTable('cur', layout, values, bags, d.gil)
+    if (hasData and shown == 0) then
+        imgui.TextDisabled('Every currency is 0.')
+    end
+
+end
+
+local NationNames = { [0] = 'San d\'Oria', [1] = 'Bastok', [2] = 'Windurst' }
+
+local function DrawRank(d)
+    local r = d.rank
+    if (r == nil or (r.rank or 0) == 0) then
+        imgui.TextDisabled('No rank data yet. Run /info on this character.')
+    elseif (imgui.BeginTable('rank', 2, ImGuiTableFlags_RowBg)) then
+        StatRow('Nation', NationNames[r.nation] or ('Unknown (' .. tostring(r.nation) .. ')'))
+        StatRow('Rank', tostring(r.rank))
+        StatRow('Rank points', tostring(r.points or 0))
+        imgui.EndTable()
+    end
+
+    imgui.Spacing()
+    imgui.Text('Reputation')
+    imgui.Separator()
+    local fame = d.fame or {}
+    if (imgui.BeginTable('fame', 2, ImGuiTableFlags_RowBg)) then
+        for _, key in ipairs(FameOrder) do
+            local f = fame[key]
+            StatRow(FameRegions[key], f and ('Level ' .. tostring(f.level)) or '-')
+        end
+        imgui.EndTable()
+    end
+    if (next(fame) == nil) then
+        imgui.TextDisabled('Talk to each city\'s reputation NPC to record it:')
+        imgui.TextDisabled('Namonutice, Flaco, Zabirego-Hajigo, Mendi, Vaultimand')
+    end
+end
+
+local function DrawYesNo(v)
+    if (v == true) then
+        imgui.TextColored({ 0.4, 1.0, 0.4, 1.0 }, 'Yes')
+    elseif (v == false) then
+        imgui.Text('No')
+    else
+        imgui.TextDisabled('?')
+    end
+end
+
+local function DrawWarps(d)
+    local warps = d.warps or {}
+    if (imgui.BeginTable('warps', 3, ImGuiTableFlags_RowBg)) then
+        imgui.TableSetupColumn('Name')
+        imgui.TableSetupColumn('Level')
+        imgui.TableSetupColumn('Available')
+        imgui.TableHeadersRow()
+        for _, c in ipairs(GateCrystals) do
+            imgui.TableNextRow()
+            imgui.TableSetColumnIndex(0)
+            -- A Selectable that spans every column makes the whole row hoverable for the tooltip.
+            imgui.Selectable(c.label, false, ImGuiSelectableFlags_SpanAllColumns or 2)
+            if (c.tip and imgui.IsItemHovered()) then imgui.SetTooltip(c.tip) end
+            imgui.TableSetColumnIndex(1); imgui.Text(tostring(c.level))
+            imgui.TableSetColumnIndex(2); DrawYesNo(warps[c.key] == true)
+        end
+        imgui.EndTable()
+    end
+
+    imgui.Spacing()
+    imgui.Text('Outpost Warps')
+    imgui.Separator()
+    local outposts = d.outposts or {}
+    if (imgui.BeginTable('outposts', 5, ImGuiTableFlags_RowBg)) then
+        imgui.TableSetupColumn('Region')
+        imgui.TableSetupColumn('Zone')
+        imgui.TableSetupColumn('Control')
+        imgui.TableSetupColumn('Level')
+        imgui.TableSetupColumn('Available')
+        imgui.TableHeadersRow()
+        for _, o in ipairs(OutpostRegions) do
+            imgui.TableNextRow()
+            imgui.TableSetColumnIndex(0)
+            if (o.tip) then
+                imgui.Selectable(o.region, false, ImGuiSelectableFlags_SpanAllColumns or 2)
+                if (imgui.IsItemHovered()) then imgui.SetTooltip(o.tip) end
+            else
+                imgui.Text(o.region)
+            end
+            imgui.TableSetColumnIndex(1); imgui.Text(o.zone)
+            imgui.TableSetColumnIndex(2)
+            local owner = conquest.owners[o.key]
+            if (owner == nil) then
+                imgui.TextDisabled('?')
+            else
+                imgui.Text(ControlNames[owner] or ('Unknown (' .. owner .. ')'))
+            end
+            imgui.TableSetColumnIndex(3); imgui.Text(o.level or '-')
+            imgui.TableSetColumnIndex(4); DrawYesNo(outposts[o.key] == true)
+        end
+        imgui.EndTable()
+    end
+    if (next(conquest.owners) == nil) then
+        imgui.TextDisabled('Control unknown. Open the map and choose Region Info.')
+    elseif (os.time() >= ResetAvailableAt({ weekly = true }, conquest.updated)) then
+        imgui.TextDisabled('Control is from before the last tally. Open Region Info to update it.')
+    end
+end
+
+local function DrawResets(d)
+    local resets = d.resets or {}
+    local rows = 0
+    if (imgui.BeginTable('resets', 2, ImGuiTableFlags_RowBg)) then
+        imgui.TableSetupColumn('Event')
+        imgui.TableSetupColumn('Available')
+        imgui.TableHeadersRow()
+        for _, key in ipairs(ResetOrder) do
+            local ts = resets[key]
+            local def = ResetEvents[key]
+            if (ts ~= nil and def ~= nil) then
+                rows = rows + 1
+                local stamp = os.date('%m/%d/%Y %I:%M%p', ts):gsub(' 0(%d:)', ' %1')
+                local availableAt = ResetAvailableAt(def, ts)
+                local ready = os.time() >= availableAt or (key == 'eco' and d.eco ~= nil and d.eco.ready == true)
+                imgui.TableNextRow()
+                imgui.TableSetColumnIndex(0); imgui.Text(def.label .. ' - ' .. stamp)
+                imgui.TableSetColumnIndex(1)
+                if (ready) then
+                    imgui.TextColored({ 0.4, 1.0, 0.4, 1.0 }, 'Yes')
+                else
+                    imgui.Text('No')
+                end
+            end
+        end
+        imgui.EndTable()
+    end
+    if (rows == 0) then
+        imgui.TextDisabled('Nothing recorded yet. Type /testyourmite, /pullingthestrings, /pullingtheplug, /ecobastok, /ecosandoria, /ecowindurst or /highwind when you do one.')
+    end
+
+    -- Eco Warrior nations: bright = still to do, dark = done. The moment all three are recorded
+    -- they all turn bright again.
+    local done = (d.eco and d.eco.done) or {}
+    if (EcoAllDone(done)) then done = {} end
+    imgui.Spacing()
+    imgui.Text('Eco Warrior Nations')
+    imgui.Separator()
+    for _, n in ipairs(EcoOrder) do
+        if (done[n]) then
+            imgui.TextDisabled(EcoNames[n])
+            imgui.SameLine(120)
+            imgui.TextDisabled(EcoNotes[n])
+            imgui.SameLine(250)
+            imgui.TextDisabled(EcoSneak[n])
+        else
+            imgui.Text(EcoNames[n])
+            imgui.SameLine(120)
+            imgui.Text(EcoNotes[n])
+            imgui.SameLine(250)
+            imgui.Text(EcoSneak[n])
+        end
+    end
+end
+
+-- Records the time an event was done for the current character.
+-- /eco reset : keeps the Eco Warrior line and its date but shows it as available again.
+-- The nation list is not changed.
+function info.MakeEcoAvailable()
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name == nil or name == '') then return end
+    LoadInfo()
+    local d = infoData[name]
+    if (d == nil or d.resets == nil or d.resets.eco == nil) then
+        print(chat.header('InfoExporter'):append(chat.message('Eco Warrior has no entry to reset.')))
+        return
+    end
+    d.eco = d.eco or { done = {} }
+    d.eco.ready = true
+    SaveInfo()
+    print(chat.header('InfoExporter'):append(chat.message('Eco Warrior is marked available again.')))
+end
+
+-- /<command> reset : removes the entry from the Resets tab for the current character.
+-- For Eco Warrior, `nation` is the one whose command was typed; it turns bright again.
+function info.ClearReset(key, nation)
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name == nil or name == '') then return end
+    LoadInfo()
+    local d = infoData[name]
+    local def = ResetEvents[key]
+    if (nation ~= nil) then
+        if (d == nil or d.eco == nil or not d.eco.done[nation]) then
+            -- An entry saved by the old /eco command has no nation, so any eco reset clears it.
+            if (d == nil or d.resets == nil or d.resets[key] == nil or d.eco ~= nil) then
+                print(chat.header('InfoExporter'):append(chat.message(def.label .. ' (' .. EcoNames[nation] .. ') has no entry to clear.')))
+                return
+            end
+            d.resets[key] = nil
+        else
+            d.eco.done[nation] = nil
+            -- Only drop the timer if this nation is the one that started it.
+            if (d.eco.last == nation) then
+                d.eco.last = nil
+                if (d.resets ~= nil) then d.resets[key] = nil end
+            end
+        end
+    else
+        if (d == nil or d.resets == nil or d.resets[key] == nil) then
+            print(chat.header('InfoExporter'):append(chat.message(def.label .. ' has no entry to clear.')))
+            return
+        end
+        d.resets[key] = nil
+    end
+    SaveInfo()
+    print(chat.header('InfoExporter'):append(chat.message(def.label .. ' entry cleared.')))
+end
+
+local lastResetCmd = 0
+function info.RecordReset(key, force, nation)
+    -- Ignore a second identical command arriving within 0.4s (the same double-fire /info guards against).
+    local now = os.clock()
+    if (now - lastResetCmd < 0.4) then return end
+    lastResetCmd = now
+
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name == nil or name == '') then return end
+    LoadInfo()
+    local d = infoData[name] or { jobs = {}, combat = {}, magic = {}, crafts = {}, updated = os.time() }
+    d.resets = d.resets or {}
+
+    -- An entry that is still on cooldown is never overwritten or removed by typing the command again.
+    -- Use "/<command> now" to deliberately re-stamp it with the current time.
+    local def0 = ResetEvents[key]
+    local old = d.resets[key]
+    local madeReady = (key == 'eco' and d.eco ~= nil and d.eco.ready == true)
+    if (old ~= nil and not force and not madeReady and os.time() < ResetAvailableAt(def0, old)) then
+        local left = ResetAvailableAt(def0, old) - os.time()
+        print(chat.header('InfoExporter'):append(chat.message(def0.label .. ' is already recorded. Available in ' .. math.floor(left / 3600) .. 'h. Use /' .. (nation and ('eco' .. nation) or key) .. ' now to re-stamp it.')))
+        return
+    end
+    if (nation ~= nil) then
+        d.eco = d.eco or { done = {} }
+        -- A finished rotation starts over on the next eco. (The full set stays saved until then so
+        -- "reset" can undo the third one; re-stamping that same one with "now" keeps the set.)
+        local restamp = (not madeReady and d.eco.last == nation and old ~= nil and os.time() < ResetAvailableAt(def0, old))
+        if (EcoAllDone(d.eco.done) and not restamp) then
+            d.eco.done = {}
+        end
+        d.eco.done[nation] = true
+        d.eco.last = nation
+        d.eco.ready = nil
+    end
+    d.resets[key] = os.time()
+    infoData[name] = d
+    infoSelected = infoSelected or name
+    SaveInfo()
+    local def = ResetEvents[key]
+    local hrs = math.floor((ResetAvailableAt(def, d.resets[key]) - os.time()) / 3600)
+    print(chat.header('InfoExporter'):append(chat.message(def.label .. ' recorded. Available again in about ' .. hrs .. ' hours.')))
+end
+
+-- True only while a character is actually in the world (false at the character select screen).
+local function IsLoggedIn()
+    local ok, res = pcall(function()
+        local mem = AshitaCore:GetMemoryManager()
+        -- Login status 2 means in the world; anything else (character select, logging out) is closed.
+        -- The party name and job level can linger in memory after logging out, so check this first.
+        local status = mem:GetPlayer():GetLoginStatus()
+        if (type(status) == 'number' and status ~= 2) then return false end
+        local name = mem:GetParty():GetMemberName(0)
+        return name ~= nil and name ~= '' and mem:GetPlayer():GetMainJobLevel() > 0
+    end)
+    return ok and res == true
+end
+
+-- ===== Key Items tab =====
+-- Lists each character's key items, split into Temporary and Permanent, with a search box.
+-- Ownership is scanned from the client and saved in char_info.lua (see ScanKeyItems); names come
+-- from Ashita's resource files.
+-- ASSUMPTION: the client stores key items in tables of 512 ids, and ids from TEMP_KI_FIRST up to
+-- TEMP_KI_LAST are the temporary ones. If an item shows in the wrong section, tell me its name
+-- and I will fix the range (or add it to KeyItemOverride below as 'temp' or 'perm').
+local KI_MAX_ID = 3583
+local TEMP_KI_FIRST, TEMP_KI_LAST = 512, 1023
+local KeyItemOverride = {} -- e.g. [1234] = 'temp'
+local kiSearch = { '' }
+
+local function KeyItemName(id)
+    local ok, name = pcall(function()
+        return AshitaCore:GetResourceManager():GetString('keyitems.names', id)
+    end)
+    if (ok and type(name) == 'string' and name ~= '') then return name end
+    return nil
+end
+
+-- Name-based fixes, checked before the id range. Each entry is { lowercase name fragment, section }.
+-- Add a line here for any key item that lands in the wrong section.
+local KeyItemNameOverride = {
+    { 'ferry ticket', 'temp' },
+    { 'sealed dagger', 'temp' },
+    { 'tuning fork', 'temp' },
+    { 'cursed orb', 'temp' },
+    { 'crimson orb', 'perm' },
+    { 'boarding permit', 'perm' },
+}
+
+local function KeyItemIsTemp(id)
+    local o = KeyItemOverride[id]
+    if (o ~= nil) then return o == 'temp' end
+    local name = KeyItemName(id)
+    if (name ~= nil) then
+        local lower = name:lower()
+        for _, p in ipairs(KeyItemNameOverride) do
+            if (lower:find(p[1], 1, true)) then return p[2] == 'temp' end
+        end
+    end
+    return id >= TEMP_KI_FIRST and id <= TEMP_KI_LAST
+end
+
+-- Returns the ids of every key item the logged-in character has. CollectInfo saves them into
+-- char_info.lua (on /info open and every 60 seconds while the window is open), so the tab shows
+-- the last saved list for any character.
+local kiLastError = nil -- last error the scan hit, shown by /info ki
+
+-- The client's own HasKeyItem lookup returned nothing on this server, so key items are also read
+-- from packet 0x055 (the server's key item list). Each packet holds one table of 512 ids: the
+-- table number is the byte at 0x84 and the owned-bits are the 64 bytes starting at 0x04. The
+-- server sends these at login/zone and when a key item changes, so it is only filled in after that.
+local kiTables, kiTablesOwner = {}, nil
+
+local function OnKeyItemPacket(e)
+    if (e.id ~= 0x055 or type(e.data) ~= 'string' or #e.data < 0x85) then return end
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name == '') then name = nil end
+    if (name ~= nil and kiTablesOwner == nil) then
+        kiTablesOwner = name
+    elseif (name ~= kiTablesOwner) then
+        kiTables, kiTablesOwner = {}, name -- a different character is logging in
+    end
+    kiTables[e.data:byte(0x84 + 1)] = e.data:sub(5, 68)
+end
+
+local function PacketKeyItemIds(name)
+    local ids = {}
+    if (kiTablesOwner ~= nil and kiTablesOwner ~= name) then return ids end
+    for tableIndex, bytes in pairs(kiTables) do
+        for i = 1, #bytes do
+            local b = bytes:byte(i)
+            if (b ~= 0) then
+                for k = 0, 7 do
+                    if (bit.band(b, bit.lshift(1, k)) ~= 0) then
+                        ids[#ids + 1] = tableIndex * 512 + (i - 1) * 8 + k
+                    end
+                end
+            end
+        end
+    end
+    table.sort(ids)
+    return ids
+end
+
+ScanKeyItems = function()
+    local mem = AshitaCore:GetMemoryManager()
+    local name = mem:GetParty():GetMemberName(0)
+    local fromPackets = PacketKeyItemIds(name)
+    if (#fromPackets > 0) then return fromPackets end
+
+    local player = mem:GetPlayer()
+    local ids = {}
+    kiLastError = nil
+    for id = 0, KI_MAX_ID do
+        local okHas, has = pcall(player.HasKeyItem, player, id)
+        if (not okHas) then
+            kiLastError = tostring(has)
+        elseif (has == true or has == 1) then
+            ids[#ids + 1] = id
+        end
+    end
+    return ids
+end
+
+-- /info ki : scans now and prints what was found, to find out why the tab is empty.
+function info.KeyItemDiag()
+    local function say(msg) print(chat.header('InfoExporter'):append(chat.message(msg))) end
+    local ok, ids = pcall(ScanKeyItems)
+    if (not ok) then
+        say('Key item scan failed: ' .. tostring(ids))
+        return
+    end
+    say('Key items found: ' .. #ids .. (kiLastError and ('  (last error: ' .. kiLastError .. ')') or ''))
+    local count, list = 0, {}
+    for t in pairs(kiTables) do count = count + 1; list[#list + 1] = tostring(t) end
+    table.sort(list)
+    say('Packet 0x055 tables captured this session: ' .. count .. (count > 0 and (' (' .. table.concat(list, ',') .. ')') or ' (zone or log in again to receive them)'))
+    local player = AshitaCore:GetMemoryManager():GetPlayer()
+    local okT, v = pcall(player.HasKeyItem, player, 0)
+    say('HasKeyItem(0) returned: ' .. tostring(v) .. ' (' .. type(v) .. ')' .. (okT and '' or '  [call failed]'))
+    local sample = {}
+    for i = 1, math.min(#ids, 5) do sample[#sample + 1] = tostring(ids[i]) .. '=' .. (KeyItemName(ids[i]) or '?') end
+    if (#sample > 0) then say('First ids: ' .. table.concat(sample, ', ')) end
+end
+
+-- /info ki dump : writes key_items.txt (id, name, section) for the current character, so the real
+-- temporary / permanent boundary can be worked out from the ids.
+function info.KeyItemDump()
+    local function say(msg) print(chat.header('InfoExporter'):append(chat.message(msg))) end
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    LoadInfo()
+    local ki = name and infoData[name] and infoData[name].keyitems
+    if (ki == nil or ki.ids == nil) then
+        say('No saved key items for this character yet. Run /info first.')
+        return
+    end
+    ashita.fs.create_dir(infoDir)
+    local path = infoDir .. '\\key_items.txt'
+    local f = io.open(path, 'w')
+    if (not f) then say('Could not write ' .. path) return end
+    for _, id in ipairs(ki.ids) do
+        f:write(id .. '\t' .. (KeyItemName(id) or '?') .. '\t' .. (KeyItemIsTemp(id) and 'temp' or 'perm') .. '\n')
+    end
+    f:close()
+    say('Wrote ' .. #ki.ids .. ' key items to ' .. path)
+end
+
+local function DrawKeyItemSection(title, list, filter)
+    local shown = {}
+    for _, n in ipairs(list) do
+        if (filter == '' or n:lower():find(filter, 1, true)) then shown[#shown + 1] = n end
+    end
+    imgui.Spacing()
+    imgui.Text(title .. ' (' .. #shown .. ')')
+    imgui.Separator()
+    if (#shown == 0) then
+        imgui.TextDisabled(filter ~= '' and 'No matches.' or 'None.')
+    else
+        for _, n in ipairs(shown) do imgui.TextUnformatted(n) end
+    end
+end
+
+local function DrawKeyItems(d)
+    local ki = d.keyitems
+    if (ki == nil or ki.ids == nil) then
+        imgui.TextDisabled('No key item data yet. Run /info on this character.')
+        return
+    end
+    imgui.InputText('Search', kiSearch, 64)
+    local filter = (kiSearch[1] or ''):lower()
+
+    local temp, perm = {}, {}
+    for _, id in ipairs(ki.ids) do
+        local name = KeyItemName(id) or ('Key item #' .. id)
+        -- Map key items (e.g. "Map of the Valkurm Dunes") are left out of the lists.
+        if (not name:lower():find('%f[%a]map%f[%A]')) then
+            local list = KeyItemIsTemp(id) and temp or perm
+            list[#list + 1] = name
+        end
+    end
+    -- A-Z, ignoring upper/lower case.
+    local function ByName(a, b) return a:lower() < b:lower() end
+    table.sort(temp, ByName)
+    table.sort(perm, ByName)
+    DrawKeyItemSection('Temporary', temp, filter)
+    DrawKeyItemSection('Permanent', perm, filter)
+end
+-- ===== end Key Items tab =====
+
+-- ===== Quests / Missions tabs =====
+-- Packet 0x056 holds one area's log: 32 bytes of "ongoing" bits at 0x04, 32 bytes of "completed"
+-- bits at 0x24, and the area's type word (uint16) at 0x84. It is sent at login and zoning, so zone
+-- once after loading the addon. The raw bytes are saved per character in d.logFlags[typeWord].
+-- UNVERIFIED: the type words below are from memory (quests 0x80+, missions are a guess). Run
+-- /info log and tell me which type words show up if a list is empty or in the wrong area.
+-- Type words from the server's 0x056 packets: each quest area has one packet for quests in
+-- progress (cur) and one for completed quests (done). Missions are different: completed nation and
+-- Zilart missions come in packet 0xD0 (64 bits each), ToAU and WotG in 0xD8, and the current
+-- missions are numbers in packet 0xFFFF.
+local QuestAreas = {
+    { key = 'sandoria', label = 'San d\'Oria', cur = 0x50,  done = 0x90 },
+    { key = 'bastok',   label = 'Bastok',      cur = 0x58,  done = 0x98 },
+    { key = 'windurst', label = 'Windurst',    cur = 0x60,  done = 0xA0 },
+    { key = 'jeuno',    label = 'Jeuno',       cur = 0x68,  done = 0xA8 },
+    { key = 'other',    label = 'Other Areas', cur = 0x70,  done = 0xB0 },
+    { key = 'outlands', label = 'Outlands',    cur = 0x78,  done = 0xB8 },
+    { key = 'toau',     label = 'Aht Urhgan',  cur = 0x80,  done = 0xC0, maxId = 127 },
+    { key = 'wotg',     label = 'Crystal War', cur = 0x88,  done = 0xC8 },
+    { key = 'abyssea',  label = 'Abyssea',     cur = 0xE0,  done = 0xE8 },
+    { key = 'adoulin',  label = 'Adoulin',     cur = 0xF0,  done = 0xF8 },
+    { key = 'coalition',label = 'Coalition',   cur = 0x100, done = 0x108 },
+}
+local MissionAreas = {
+    { key = 'sandoria', label = 'San d\'Oria',          doneType = 0xD0, base = 0,   nation = 0 },
+    { key = 'bastok',   label = 'Bastok',               doneType = 0xD0, base = 64,  nation = 1 },
+    { key = 'windurst', label = 'Windurst',             doneType = 0xD0, base = 128, nation = 2 },
+    { key = 'zilart',   label = 'Rise of the Zilart',   doneType = 0xD0, base = 192 },
+    { key = 'cop',      label = 'Chains of Promathia' },
+    { key = 'toau',     label = 'Treasures of Aht Urhgan', doneType = 0xD8, base = 0 },
+    { key = 'wotg',     label = 'Wings of the Goddess',    doneType = 0xD8, base = 64 },
+    { key = 'acp',      label = 'A Crystalline Prophecy' },
+    { key = 'amk',      label = 'A Moogle Kupo d\'Etat' },
+    { key = 'asa',      label = 'A Shantotto Ascension' },
+    { key = 'soa',      label = 'Seekers of Adoulin' },
+    { key = 'rov',      label = 'Rhapsodies of Vana\'diel' },
+}
+
+-- Optional names file: config\addons\infoexporter\log_names.lua, in this form:
+--   return { quests = { sandoria = { [0] = 'Name of quest 0', [1] = '...' } }, missions = { ... } }
+local logNames = { quests = {}, missions = {} }
+local function LoadLogNames()
+    -- log_names.lua can sit in config\\addons\\infoexporter or beside infoexporter.lua.
+    local paths = { infoDir .. '\\log_names.lua' }
+    if (addon ~= nil and type(addon.path) == 'string') then paths[#paths + 1] = addon.path .. 'log_names.lua' end
+    for _, path in ipairs(paths) do
+        local saved = ReadInfo(path)
+        if (type(saved) == 'table') then
+            logNames.quests = saved.quests or {}
+            logNames.missions = saved.missions or {}
+            return
+        end
+    end
+end
+
+local logCache, logOwner, logSavePending = {}, nil, false
+
+function info.SaveLogs()
+    logSavePending = false
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name == nil or name == '') then return end
+    LoadInfo()
+    local d = infoData[name] or { jobs = {}, combat = {}, magic = {}, crafts = {}, updated = os.time() }
+    d.logFlags = d.logFlags or {}
+    for t, hex in pairs(logCache) do d.logFlags[t] = hex end
+    infoData[name] = d
+    infoSelected = infoSelected or name
+    SaveInfo()
+end
+
+local logPackets = {} -- one summary line per 0x056 packet received this session (see /info log)
+
+-- Counts set bits in bytes [from, to] (0-based, inclusive) of a packet string.
+local function CountBitsRange(data, from, to)
+    local n = 0
+    for i = from, math.min(to, #data - 1) do
+        local b = data:byte(i + 1)
+        while (b > 0) do n = n + (b % 2); b = math.floor(b / 2) end
+    end
+    return n
+end
+
+local function HexRange(data, from, to)
+    local parts = {}
+    for i = from, math.min(to, #data - 1) do parts[#parts + 1] = string.format('%02X', data:byte(i + 1)) end
+    return table.concat(parts, ' ')
+end
+
+local function OnLogPacket(e)
+    if (e.id ~= 0x056 or type(e.data) ~= 'string') then return end
+    if (#logPackets < 60 and #e.data >= 0x26) then
+        logPackets[#logPackets + 1] = string.format('#%d type=0x%04X  bits=%d  flags[04-0B]=%s',
+            #logPackets + 1, e.data:byte(0x24 + 1) + e.data:byte(0x25 + 1) * 256,
+            CountBitsRange(e.data, 0x04, 0x23), HexRange(e.data, 0x04, 0x0B))
+    end
+    if (#e.data < 0x26) then return end
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name ~= nil and name ~= '') then
+        if (logOwner ~= nil and logOwner ~= name) then logCache = {} end
+        logOwner = name
+    end
+    -- Each packet is 32 bytes of flags (0x04-0x23) for one log; the type word is at 0x24.
+    local t = e.data:byte(0x24 + 1) + e.data:byte(0x25 + 1) * 256
+    logCache[t] = ToHex(e.data:sub(5, 0x24))
+    if (not logSavePending) then
+        logSavePending = true
+        info.SaveLogs:once(2) -- one save after the burst of log packets
+    end
+end
+
+-- Returns the ids of the set bits in one 32-byte section (0 = ongoing, 1 = completed).
+local function LogBits(hex, section)
+    local ids = {}
+    for i = 0, 31 do
+        local p = (section * 32 + i) * 2 + 1
+        local b = tonumber(hex:sub(p, p + 1), 16) or 0
+        if (b ~= 0) then
+            for k = 0, 7 do
+                if (bit.band(b, bit.lshift(1, k)) ~= 0) then ids[#ids + 1] = i * 8 + k end
+            end
+        end
+    end
+    return ids
+end
+
+-- /info log : prints every log type word captured for this character, to check the tables above.
+function info.LogDiag()
+    local function say(msg) print(chat.header('InfoExporter'):append(chat.message(msg))) end
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    LoadInfo()
+    say('Packets 0x056 received this session: ' .. #logPackets)
+    for _, line in ipairs(logPackets) do say(line) end
+    local raw = infoData[name] and infoData[name].logFlags
+    if (raw == nil or next(raw) == nil) then
+        say('No quest/mission logs captured yet. Zone or log in again.')
+        return
+    end
+    for _, t in ipairs(SortedKeys(raw)) do
+        say(string.format('type 0x%04X: %d bits set', t, #LogBits(raw[t], 0)))
+    end
+end
+
+local LogFilter = { quests = { status = 1, area = 1 }, missions = { status = 1, area = 1 } }
+local LogSearch = { quests = { '' }, missions = { '' } }
+local StatusOptions = { 'All', 'Current', 'Completed' }
+
+local function DrawFilterCombo(label, options, current)
+    local picked = current
+    if (imgui.BeginCombo(label, options[current])) then
+        for i, o in ipairs(options) do
+            if (imgui.Selectable(o, i == current)) then picked = i end
+        end
+        imgui.EndCombo()
+    end
+    return picked
+end
+
+-- Reads values out of a saved log (hex of packet bytes 0x04-0x23). `off` is the packet offset.
+local function LogU32(hex, off)
+    if (hex == nil) then return nil end
+    local v = 0
+    for i = 3, 0, -1 do
+        local p = (off - 4 + i) * 2 + 1
+        local b = tonumber(hex:sub(p, p + 1), 16)
+        if (b == nil) then return nil end
+        v = v * 256 + b
+    end
+    return v
+end
+
+-- The current mission (a number) for one mission area, or nil if there isn't one.
+-- Layout of packet 0xFFFF: nation 0x04, nation mission 0x08, Zilart 0x0C, CoP 0x10, ACP/AMK/ASA
+-- (4 bits each) 0x18, SoA 0x1C, RoV 0x20. ToAU and WotG come in the ToAU quest packet (0x80).
+local function CurrentMission(raw, area, hasDone)
+    local m = raw[0xFFFF]
+    local v
+    if (area.key == 'toau' or area.key == 'wotg') then
+        local q = raw[0x80]
+        v = q and LogU32(q, area.key == 'toau' and 0x18 or 0x1C)
+        if (v == nil or v == 0xFFFF or (v == 0 and not hasDone)) then return nil end
+        return v
+    end
+    if (m == nil) then return nil end
+    if (area.nation ~= nil) then
+        if (LogU32(m, 0x04) ~= area.nation) then return nil end -- only your home nation has one
+        v = LogU32(m, 0x08)
+        if (v == nil or v == 0xFFFF) then return nil end
+        return v
+    elseif (area.key == 'zilart') then
+        v = LogU32(m, 0x0C)
+        if (v == nil or v == 0xFFFF or (v == 0 and not hasDone)) then return nil end
+        return v
+    elseif (area.key == 'cop') then
+        v = LogU32(m, 0x10)
+    elseif (area.key == 'acp' or area.key == 'amk' or area.key == 'asa') then
+        local w = LogU32(m, 0x18)
+        if (w == nil) then return nil end
+        local shift = (area.key == 'acp') and 1 or ((area.key == 'amk') and 16 or 256)
+        v = math.floor(w / shift) % 16
+    elseif (area.key == 'soa') then
+        v = LogU32(m, 0x1C)
+        if (v ~= nil and v >= 0x6E) then v = math.floor((v - 0x6E) / 2) else v = nil end
+        return v
+    elseif (area.key == 'rov') then
+        v = LogU32(m, 0x20)
+        if (v ~= nil and v >= 0x6C) then v = v - 0x6C else v = nil end
+        return v
+    end
+    if (v == nil or v == 0 or v == 0xFFFF) then return nil end
+    return v
+end
+
+-- Returns the list of { name, done } for one area, following the Status filter (1 all, 2 current, 3 completed).
+local function AreaEntries(kind, area, raw, status)
+    local ids = {}
+    local names = logNames[kind][area.key] or {}
+    local prefix = (kind == 'quests') and 'Quest #' or 'Mission #'
+    local function Add(id, done) ids[#ids + 1] = { name = names[id] or (prefix .. id), done = done } end
+
+    if (kind == 'quests') then
+        if (status ~= 3 and raw[area.cur]) then
+            for _, id in ipairs(LogBits(raw[area.cur], 0)) do
+                if (area.maxId == nil or id <= area.maxId) then Add(id, false) end
+            end
+        end
+        if (status ~= 2 and raw[area.done]) then
+            for _, id in ipairs(LogBits(raw[area.done], 0)) do
+                if (area.maxId == nil or id <= area.maxId) then Add(id, true) end
+            end
+        end
+    else
+        local doneIds, hasDone = {}, false
+        if (area.doneType ~= nil and raw[area.doneType]) then
+            for _, bitIndex in ipairs(LogBits(raw[area.doneType], 0)) do
+                if (bitIndex >= area.base and bitIndex < area.base + 64) then
+                    doneIds[bitIndex - area.base] = true
+                    hasDone = true
+                end
+            end
+        end
+        local cur = CurrentMission(raw, area, hasDone)
+        if (status ~= 3 and cur ~= nil and not doneIds[cur]) then Add(cur, false) end
+        if (status ~= 2) then
+            for _, id in ipairs(SortedKeys(doneIds)) do Add(id, true) end
+        end
+    end
+    table.sort(ids, function(x, y) return x.name:lower() < y.name:lower() end)
+    return ids
+end
+
+local function DrawLog(d, kind, areas)
+    local raw = {}
+    for t, hex in pairs(d.logFlags or {}) do raw[t] = hex end
+    if (next(raw) == nil) then
+        imgui.TextDisabled('No data yet. Open Main Menu > Quests / Missions on this character to receive the logs.')
+        return
+    end
+    local f = LogFilter[kind]
+    local areaOptions = { 'All' }
+    for _, a in ipairs(areas) do areaOptions[#areaOptions + 1] = a.label end
+
+    f.status = DrawFilterCombo('Status##' .. kind, StatusOptions, f.status)
+    f.area = DrawFilterCombo('Nation / Area##' .. kind, areaOptions, f.area)
+    imgui.InputText('Search##' .. kind, LogSearch[kind], 64)
+    local filter = (LogSearch[kind][1] or ''):lower()
+    imgui.Separator()
+
+    local total = 0
+    for i, a in ipairs(areas) do
+        if (f.area == 1 or f.area - 1 == i) then
+            local entries = AreaEntries(kind, a, raw, f.status)
+            if (filter ~= '') then
+                local kept = {}
+                for _, en in ipairs(entries) do
+                    if (en.name:lower():find(filter, 1, true)) then kept[#kept + 1] = en end
+                end
+                entries = kept
+            end
+            if (#entries > 0) then
+                total = total + #entries
+                if (f.area == 1) then
+                    imgui.Spacing()
+                    imgui.Text(a.label .. ' (' .. #entries .. ')')
+                    imgui.Separator()
+                end
+                for _, en in ipairs(entries) do
+                    imgui.TextUnformatted(en.name)
+                    imgui.SameLine()
+                    if (en.done) then
+                        imgui.TextColored({ 0.4, 1.0, 0.4, 1.0 }, '[Completed]')
+                    else
+                        imgui.TextColored({ 1.0, 0.65, 0.1, 1.0 }, '[Current]')
+                    end
+                end
+            end
+        end
+    end
+    if (total == 0) then imgui.TextDisabled(filter ~= '' and 'No matches.' or 'Nothing to show for this filter.') end
+end
+-- ===== end Quests / Missions tabs =====
+
+-- ===== Items tab =====
+-- Wrapped in its own function so its locals do not count toward the 200 local limit of the main chunk.
+local Items = (function()
+-- Works like the Find addon: every character's bags are saved to their own file (under
+-- config\addons\infoexporter\items\) and this tab searches them. The saved list is refreshed a few
+-- seconds after your inventory changes and after zoning. Items stored on storage slips are listed
+-- too, which needs Find's slips.lua: keep the Find addon installed, or copy slips.lua next to
+-- infoexporter.lua.
+local ITEMS_LANG = 1
+local ITEMS_ALL = 'All Characters'
+local ITEMS_SAVE_DELAY = 3  -- seconds without inventory packets before saving
+local ITEMS_ZONE_DELAY = 15 -- seconds to let containers load after zoning
+local ItemsStorages = {
+    { id = 0, name = 'Inventory' }, { id = 1, name = 'Safe' }, { id = 2, name = 'Storage' },
+    { id = 3, name = 'Temporary' }, { id = 4, name = 'Locker' }, { id = 5, name = 'Satchel' },
+    { id = 6, name = 'Sack' }, { id = 7, name = 'Case' }, { id = 8, name = 'Wardrobe' },
+    { id = 9, name = 'Safe 2' }, { id = 10, name = 'Wardrobe 2' }, { id = 11, name = 'Wardrobe 3' },
+    { id = 12, name = 'Wardrobe 4' }, { id = 13, name = 'Wardrobe 5' }, { id = 14, name = 'Wardrobe 6' },
+    { id = 15, name = 'Wardrobe 7' }, { id = 16, name = 'Wardrobe 8' },
+}
+local itemsDirBare = infoDir .. '\\items'
+local itemsDir = itemsDirBare .. '\\'
+local itemsIndexFile = itemsDir .. 'characters.txt'
+local itemsSaveAt = nil -- os.clock() time of the next pending save
+
+local ItemsUI = {
+    search = { '' }, useDesc = { false }, job = 0, character = nil,
+    characters = {}, cache = {}, results = {}, total = 0, dirty = true,
+}
+
+local itemSlips = nil -- table from slips.lua, or false if it could not be found
+local function ItemsLoadSlips()
+    if (itemSlips ~= nil) then return itemSlips end
+    local paths = {}
+    if (addon ~= nil and type(addon.path) == 'string') then paths[#paths + 1] = addon.path .. 'slips.lua' end
+    paths[#paths + 1] = AshitaCore:GetInstallPath() .. 'addons\\find\\slips.lua'
+    for _, path in ipairs(paths) do
+        local chunk = loadfile(path)
+        if (chunk ~= nil) then
+            local ok, t = pcall(chunk)
+            if (ok and type(t) == 'table' and type(t.items) == 'table') then
+                itemSlips = t
+                return itemSlips
+            end
+        end
+    end
+    itemSlips = false
+    return itemSlips
+end
+
+-- Returns the logged in character's name, or nil if not fully in game.
+local function ItemsPlayerName()
+    local ok, name = pcall(function()
+        local mem = AshitaCore:GetMemoryManager()
+        local player = mem:GetPlayer()
+        if (player:GetLoginStatus() ~= 2 or player:GetIsZoning() ~= 0) then return nil end
+        return mem:GetParty():GetMemberName(0)
+    end)
+    if (not ok or name == nil or name == '') then return nil end
+    return name
+end
+
+local function ItemsReadCharacters()
+    local list = {}
+    local f = io.open(itemsIndexFile, 'r')
+    if (f == nil) then return list end
+    for line in f:lines() do
+        if (line ~= '') then list[#list + 1] = line end
+    end
+    f:close()
+    table.sort(list)
+    return list
+end
+
+local function ItemsWriteFile(path, lines)
+    local tmp = path .. '.tmp'
+    local f = io.open(tmp, 'w')
+    if (f == nil) then return false end
+    f:write(table.concat(lines, '\n'), '\n')
+    f:close()
+    os.remove(path)
+    return os.rename(tmp, path) ~= nil
+end
+
+local function ItemsRegisterCharacter(name)
+    local list = ItemsReadCharacters()
+    for _, v in ipairs(list) do
+        if (v == name) then return end
+    end
+    list[#list + 1] = name
+    table.sort(list)
+    ItemsWriteFile(itemsIndexFile, list)
+end
+
+-- Byte `idx` (1-based) of an item's extra data, whether the client gives a string or a table.
+local function ItemsExtraByte(extra, idx)
+    if (type(extra) == 'string') then return extra:byte(idx) end
+    if (type(extra) == 'table') then return extra[idx] or extra[idx - 1] end
+    return nil
+end
+
+-- Reads every container (and storage slip) into a flat list of { location, id, count, name }.
+local function ItemsScan()
+    local inventory = AshitaCore:GetMemoryManager():GetInventory()
+    local resources = AshitaCore:GetResourceManager()
+    local slips = ItemsLoadSlips()
+    local items, lookup, storageSlips = {}, {}, {}
+
+    local function add(location, item, count)
+        local key = location .. ':' .. item.Id
+        if (lookup[key] == nil) then
+            lookup[key] = { location = location, id = item.Id, count = 0, name = item.Name[ITEMS_LANG] or ('Item #' .. item.Id) }
+            items[#items + 1] = lookup[key]
+        end
+        lookup[key].count = lookup[key].count + count
+    end
+
+    for _, v in ipairs(ItemsStorages) do
+        for j = 0, inventory:GetContainerCountMax(v.id), 1 do
+            local entry = inventory:GetContainerItem(v.id, j)
+            if (entry ~= nil and entry.Id ~= 0 and entry.Id ~= 65535) then
+                local item = resources:GetItemById(entry.Id)
+                if (item ~= nil) then
+                    local count = 1
+                    if (entry.Count ~= nil and item.StackSize > 1) then count = entry.Count end
+                    add(v.name, item, count)
+                    if (slips and slips.items[item.Id] ~= nil) then
+                        storageSlips[#storageSlips + 1] = { item = item, extra = entry.Extra, location = v.name }
+                    end
+                end
+            end
+        end
+    end
+
+    -- Items stored on slips are flagged as bits in the slip's extra data.
+    for _, s in ipairs(storageSlips) do
+        for i, slipItemID in ipairs(slips.items[s.item.Id]) do
+            local byte = ItemsExtraByte(s.extra, math.floor((i - 1) / 8) + 1)
+            if (byte ~= nil) then
+                if (byte < 0) then byte = byte + 256 end
+                if (math.floor(byte / 2 ^ ((i - 1) % 8)) % 2 == 1) then
+                    local slipItem = resources:GetItemById(slipItemID)
+                    if (slipItem ~= nil) then
+                        add(string.format('%s (%s)', s.item.Name[ITEMS_LANG] or 'Slip', s.location), slipItem, 1)
+                    end
+                end
+            end
+        end
+    end
+    return items
+end
+
+-- File format: first line is the timestamp, then tab separated location, item id, count, item name.
+local function ItemsSave()
+    local name = ItemsPlayerName()
+    if (name == nil) then return false end
+
+    local ok, items = pcall(ItemsScan)
+    -- Never overwrite a good file with an unloaded inventory.
+    if (not ok or #items == 0) then return false end
+
+    local lines = { '#updated\t' .. os.date('%Y-%m-%d %H:%M') }
+    for _, v in ipairs(items) do
+        lines[#lines + 1] = string.format('%s\t%d\t%d\t%s', v.location, v.id, v.count, v.name)
+    end
+
+    ashita.fs.create_dir(infoDir)
+    ashita.fs.create_dir(itemsDirBare)
+    if (not ItemsWriteFile(itemsDir .. name .. '.txt', lines)) then return false end
+    ItemsRegisterCharacter(name)
+
+    ItemsUI.cache[name] = nil
+    ItemsUI.characters = ItemsReadCharacters()
+    ItemsUI.dirty = true
+    return true
+end
+
+local function ItemsLoadCharacter(name)
+    if (ItemsUI.cache[name] ~= nil) then return ItemsUI.cache[name] end
+    local data = { updated = 'never', items = {} }
+    local f = io.open(itemsDir .. name .. '.txt', 'r')
+    if (f ~= nil) then
+        for line in f:lines() do
+            local updated = line:match('^#updated\t(.*)$')
+            if (updated ~= nil) then
+                data.updated = updated
+            else
+                local location, id, count, itemName = line:match('^([^\t]*)\t(%d+)\t(%d+)\t(.*)$')
+                if (location ~= nil) then
+                    data.items[#data.items + 1] = { location = location, id = tonumber(id), count = tonumber(count), name = itemName }
+                end
+            end
+        end
+        f:close()
+    end
+    ItemsUI.cache[name] = data
+    return data
+end
+
+-- ----- search -----
+local function ItemsMatches(entry, query, useDescription)
+    if (query == '') then return true end
+    if (entry.name:lower():find(query, 1, true)) then return true end
+
+    local item = AshitaCore:GetResourceManager():GetItemById(entry.id)
+    if (item == nil) then return false end
+
+    local fields = { item.LogNameSingular, item.LogNamePlural }
+    if (useDescription) then fields[#fields + 1] = item.Description end
+    for _, field in pairs(fields) do
+        local ok, text = pcall(function() return field[ITEMS_LANG] end)
+        if (ok and text ~= nil and text:lower():find(query, 1, true)) then return true end
+    end
+    return false
+end
+
+local ItemJobs = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG',
+    'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
+local ItemSlots = { 'Main', 'Sub', 'Range', 'Ammo', 'Head', 'Body', 'Hands', 'Legs', 'Feet',
+    'Neck', 'Waist', 'Ear', 'Ear', 'Ring', 'Ring', 'Back' }
+local ItemElements = { 'Fire', 'Ice', 'Wind', 'Earth', 'Lightning', 'Water', 'Light', 'Dark' }
+
+-- True if the item is equipment the given job can use (0 = no filter).
+local function ItemsMatchesJob(entry, job)
+    if (job == 0) then return true end
+    local item = AshitaCore:GetResourceManager():GetItemById(entry.id)
+    if (item == nil or item.Slots == 0) then return false end
+    return bit.band(item.Jobs, bit.lshift(1, job)) ~= 0
+end
+
+local function ItemsUpdateResults()
+    local query = ItemsUI.search[1]:lower()
+    local names = (ItemsUI.character == ITEMS_ALL) and ItemsUI.characters or { ItemsUI.character }
+
+    ItemsUI.results = {}
+    ItemsUI.total = 0
+    for _, name in ipairs(names) do
+        for _, entry in ipairs(ItemsLoadCharacter(name).items) do
+            if (ItemsMatchesJob(entry, ItemsUI.job) and ItemsMatches(entry, query, ItemsUI.useDesc[1])) then
+                ItemsUI.results[#ItemsUI.results + 1] = { character = name, entry = entry }
+                ItemsUI.total = ItemsUI.total + entry.count
+            end
+        end
+    end
+
+    table.sort(ItemsUI.results, function(a, b)
+        if (a.entry.name ~= b.entry.name) then return a.entry.name < b.entry.name end
+        if (a.character ~= b.character) then return a.character < b.character end
+        return a.entry.location < b.entry.location
+    end)
+    ItemsUI.dirty = false
+end
+
+local function ItemsRefresh()
+    ItemsSave()
+    ItemsUI.cache = {}
+    ItemsUI.characters = ItemsReadCharacters()
+    ItemsUI.dirty = true
+end
+
+-- ----- item tooltip -----
+-- Replaces the game's element icons and strips bytes ImGui cannot draw.
+local function ItemsCleanText(text)
+    text = text:gsub('\239([\31-\38])', function(c) return ItemElements[c:byte() - 30] end)
+    text = text:gsub('\129\96', '~')
+    text = text:gsub('[\128-\255]+', '')
+    return text
+end
+
+local ITEM_JOB_COLOR = { 0.30, 1.00, 0.35, 1.0 } -- your current job
+local ITEM_RARE_COLOR = { 0.20, 0.72, 0.28, 1.0 }
+local ITEM_EX_COLOR = { 0.90, 0.72, 0.10, 1.0 }
+
+-- Lists the jobs for an item, lighting up your current main job.
+local function ItemsDrawJobs(mask)
+    local current = AshitaCore:GetMemoryManager():GetPlayer():GetMainJob()
+    local list = {}
+    for i, name in ipairs(ItemJobs) do
+        if (bit.band(mask, bit.lshift(1, i)) ~= 0) then list[#list + 1] = { id = i, name = name } end
+    end
+    if (#list == #ItemJobs) then
+        imgui.TextColored(ITEM_JOB_COLOR, 'All Jobs')
+        return
+    end
+
+    -- Each job is its own text item, so wrap the line by hand.
+    local maxWidth = imgui.GetFontSize() * 25
+    local space = imgui.CalcTextSize(' ')
+    local used = 0
+    for _, job in ipairs(list) do
+        local width = imgui.CalcTextSize(job.name)
+        if (used > 0 and used + space + width <= maxWidth) then
+            imgui.SameLine(0, space)
+            used = used + space + width
+        else
+            used = width
+        end
+        if (job.id == current) then
+            imgui.TextColored(ITEM_JOB_COLOR, job.name)
+        else
+            imgui.TextUnformatted(job.name)
+        end
+    end
+end
+
+local function ItemsSlotText(mask)
+    local list, seen = {}, {}
+    for i, name in ipairs(ItemSlots) do
+        if (bit.band(mask, bit.lshift(1, i - 1)) ~= 0 and not seen[name]) then
+            list[#list + 1] = name
+            seen[name] = true
+        end
+    end
+    return table.concat(list, ' / ')
+end
+
+-- Draws a round, glossy icon with a short label in the middle.
+local function ItemsDrawOrb(label, color)
+    local size = imgui.GetFontSize() + 5
+    local radius = size / 2
+    local x, y = imgui.GetCursorScreenPos()
+    local cx, cy = x + radius, y + radius
+    local draw = imgui.GetWindowDrawList()
+    local rim = { color[1] * 0.45, color[2] * 0.45, color[3] * 0.45, 1.0 }
+
+    draw:AddCircleFilled({ cx, cy }, radius, imgui.GetColorU32(rim), 24)
+    draw:AddCircleFilled({ cx, cy }, radius - 1.5, imgui.GetColorU32(color), 24)
+    draw:AddCircleFilled({ cx - radius * 0.2, cy - radius * 0.35 }, radius * 0.4, imgui.GetColorU32({ 1.0, 1.0, 1.0, 0.30 }), 16)
+
+    local w, h = imgui.CalcTextSize(label)
+    local tx, ty = math.floor(cx - w / 2 + 0.5), math.floor(cy - h / 2 + 0.5)
+    draw:AddText({ tx + 1, ty + 1 }, imgui.GetColorU32({ 0.0, 0.0, 0.0, 0.9 }), label)
+    draw:AddText({ tx, ty }, imgui.GetColorU32({ 1.0, 1.0, 1.0, 1.0 }), label)
+
+    -- Reserve the space so the next line does not overlap the icon.
+    imgui.Dummy({ size, size })
+end
+
+-- TextUnformatted is used so '%' in descriptions is shown as is.
+local function ItemsDrawTooltip(entry)
+    local item = AshitaCore:GetResourceManager():GetItemById(entry.id)
+    if (item == nil) then return end
+
+    imgui.BeginTooltip()
+    imgui.PushTextWrapPos(imgui.GetFontSize() * 25)
+    imgui.TextColored({ 1.0, 0.85, 0.4, 1.0 }, entry.name)
+
+    local isRare = (bit.band(item.Flags, 0x8000) ~= 0)
+    local isEx = (bit.band(item.Flags, 0x4000) ~= 0)
+    if (isRare) then ItemsDrawOrb('R', ITEM_RARE_COLOR) end
+    if (isEx) then
+        if (isRare) then imgui.SameLine() end
+        ItemsDrawOrb('Ex', ITEM_EX_COLOR)
+    end
+
+    local isEquipment = (item.Slots ~= 0 and item.Jobs ~= 0)
+    if (isEquipment) then imgui.TextUnformatted('Slot: ' .. ItemsSlotText(item.Slots)) end
+
+    local description = item.Description ~= nil and item.Description[ITEMS_LANG] or nil
+    if (description ~= nil and description ~= '') then
+        imgui.Separator()
+        imgui.TextUnformatted(ItemsCleanText(description))
+    end
+
+    if (isEquipment) then
+        imgui.Separator()
+        local level = string.format('Lv.%d', item.Level)
+        if (item.ItemLevel ~= nil and item.ItemLevel > 0) then
+            level = level .. string.format('  Item Level %d', item.ItemLevel)
+        end
+        imgui.TextUnformatted(level)
+        ItemsDrawJobs(item.Jobs)
+    elseif (item.StackSize > 1) then
+        imgui.TextUnformatted(string.format('Stack size: %d', item.StackSize))
+    end
+
+    imgui.PopTextWrapPos()
+    imgui.EndTooltip()
+end
+
+local function ItemsDrawResults()
+    local showCharacter = (ItemsUI.character == ITEMS_ALL)
+    local columns = showCharacter and 4 or 3
+    local flags = bit.bor(ImGuiTableFlags_ScrollY, ImGuiTableFlags_RowBg, ImGuiTableFlags_Borders, ImGuiTableFlags_Resizable)
+
+    -- Separate ids so each layout keeps its own column widths.
+    if (imgui.BeginTable('##items_results' .. columns, columns, flags, { 0, 0 })) then
+        imgui.TableSetupScrollFreeze(0, 1)
+        imgui.TableSetupColumn('Item')
+        if (showCharacter) then imgui.TableSetupColumn('Character') end
+        imgui.TableSetupColumn('Location')
+        imgui.TableSetupColumn('Qty', ImGuiTableColumnFlags_WidthFixed, 40)
+        imgui.TableHeadersRow()
+
+        for i, row in ipairs(ItemsUI.results) do
+            imgui.TableNextRow()
+            imgui.TableNextColumn()
+            imgui.Selectable(string.format('%s##itemrow%d', row.entry.name, i), false, ImGuiSelectableFlags_SpanAllColumns)
+            if (imgui.IsItemHovered()) then pcall(ItemsDrawTooltip, row.entry) end
+            if (showCharacter) then
+                imgui.TableNextColumn()
+                imgui.Text(row.character)
+            end
+            imgui.TableNextColumn()
+            imgui.Text(row.entry.location)
+            imgui.TableNextColumn()
+            imgui.Text(tostring(row.entry.count))
+        end
+        imgui.EndTable()
+    end
+end
+
+local function DrawItems()
+    if (ItemsUI.character == nil) then
+        ItemsUI.characters = ItemsReadCharacters()
+        ItemsUI.character = ItemsPlayerName() or ITEMS_ALL
+        ItemsUI.dirty = true
+    end
+
+    imgui.SetNextItemWidth(200)
+    if (imgui.BeginCombo('Character##itemschar', ItemsUI.character)) then
+        if (imgui.Selectable(ITEMS_ALL, ItemsUI.character == ITEMS_ALL)) then ItemsUI.character = ITEMS_ALL; ItemsUI.dirty = true end
+        for _, name in ipairs(ItemsUI.characters) do
+            if (imgui.Selectable(name, ItemsUI.character == name)) then ItemsUI.character = name; ItemsUI.dirty = true end
+        end
+        imgui.EndCombo()
+    end
+    imgui.SameLine()
+    if (imgui.Button('Refresh##items')) then ItemsRefresh() end
+
+    imgui.SetNextItemWidth(200)
+    if (imgui.InputText('Search##items', ItemsUI.search, 256)) then ItemsUI.dirty = true end
+    imgui.SameLine()
+    if (imgui.Checkbox('Descriptions##items', ItemsUI.useDesc)) then ItemsUI.dirty = true end
+
+    imgui.SetNextItemWidth(200)
+    if (imgui.BeginCombo('Job##items', ItemJobs[ItemsUI.job] or 'All')) then
+        if (imgui.Selectable('All', ItemsUI.job == 0)) then ItemsUI.job = 0; ItemsUI.dirty = true end
+        for id, name in ipairs(ItemJobs) do
+            if (imgui.Selectable(name, ItemsUI.job == id)) then ItemsUI.job = id; ItemsUI.dirty = true end
+        end
+        imgui.EndCombo()
+    end
+
+    if (#ItemsUI.characters == 0) then
+        imgui.TextDisabled('No item data saved yet. Click Refresh while logged in on a character.')
+        return
+    end
+    if (ItemsUI.dirty) then ItemsUpdateResults() end
+
+    local status = string.format('%d entries, %d items', #ItemsUI.results, ItemsUI.total)
+    if (ItemsUI.character ~= ITEMS_ALL) then
+        status = status .. '  |  saved ' .. ItemsLoadCharacter(ItemsUI.character).updated
+    end
+    imgui.Text(status)
+    if (ItemsLoadSlips() == false) then
+        imgui.TextDisabled('Items on storage slips are not listed: slips.lua was not found (keep the Find addon installed, or copy slips.lua next to infoexporter.lua).')
+    end
+    imgui.Separator()
+    ItemsDrawResults()
+end
+
+-- ----- saving -----
+local function ItemsOnLoad()
+    ItemsUI.characters = ItemsReadCharacters()
+    itemsSaveAt = os.clock() + ITEMS_SAVE_DELAY
+end
+
+local function ItemsOnPacket(e)
+    if (e.id == 0x00A) then
+        itemsSaveAt = os.clock() + ITEMS_ZONE_DELAY -- zone in
+    elseif (e.id == 0x00B) then
+        itemsSaveAt = nil -- zone out / logout: containers are about to be cleared
+    elseif (e.id == 0x01D or e.id == 0x01E or e.id == 0x01F or e.id == 0x020) then
+        -- Inventory changed. Never shorten a pending zone delay.
+        itemsSaveAt = math.max(itemsSaveAt or 0, os.clock() + ITEMS_SAVE_DELAY)
+    end
+end
+
+local function ItemsTick()
+    if (itemsSaveAt ~= nil and os.clock() >= itemsSaveAt) then
+        local ok, saved = pcall(ItemsSave)
+        if (ok and saved) then itemsSaveAt = nil else itemsSaveAt = os.clock() + ITEMS_SAVE_DELAY end
+    end
+end
+
+local function ItemsOnUnload()
+    pcall(ItemsSave)
+end
+
+local function ItemsSetSearch(text)
+    ItemsUI.search[1] = text or ''
+    ItemsUI.dirty = true
+end
+
+return { Draw = DrawItems, SetSearch = ItemsSetSearch, OnLoad = ItemsOnLoad, OnPacket = ItemsOnPacket, Tick = ItemsTick, OnUnload = ItemsOnUnload }
+end)()
+-- ===== end Items tab =====
+
+-- The Character Info window's spot and size and the Show button's spot are saved to
+-- window_settings.lua so they survive an addon reload. Kept in the `info` table (not new locals)
+-- because the main chunk is close to Lua's 200 local limit.
+info.windowFile = infoDir .. '\\window_settings.lua'
+function info.SaveWindowSettings()
+    ashita.fs.create_dir(infoDir)
+    local f = io.open(info.windowFile, 'w')
+    if (not f) then return end
+    f:write('return ' .. Serialize(info.windowSettings or {}))
+    f:close()
+end
+function info.LoadWindowSettings()
+    local saved = ReadInfo(info.windowFile)
+    info.windowSettings = (type(saved) == 'table') and saved or {}
+    local ws = info.windowSettings
+    if (tonumber(ws.showX) and tonumber(ws.showY)) then
+        info.hideButtonPos = { ws.showX, ws.showY }
+        info.showMoved = true
+    end
+    info.windowApplied = false
+end
+
+info.autoOpen = true -- open the window by default once a character is logged in
+
+local function DrawInfoWindow()
+    -- Close the window if we're back at character select so it doesn't stay on screen; it opens
+    -- again by itself once a character is logged in.
+    if (not IsLoggedIn()) then
+        infoVisible[1] = false
+        info.autoOpen = true
+        return
+    end
+
+    -- Open by default: on addon load and after every login, the window opens on its own
+    -- (/info, the X and the Hide button all hide it to the Show button).
+    if (info.autoOpen) then
+        info.autoOpen = false
+        local nm = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+        if (nm ~= nil and nm ~= '') then infoSelected = nm end
+        infoVisible[1] = true
+        -- Starts hidden: only the Show button is on screen until you click it.
+        info.windowHidden = true
+        if (info.hideButtonPos == nil) then
+            -- No saved Show button spot yet: put it near the top right of the saved window spot.
+            local ws = info.windowSettings or {}
+            if (tonumber(ws.winX) and tonumber(ws.winY) and tonumber(ws.winW)) then
+                info.hideButtonPos = { ws.winX + ws.winW - 50, ws.winY + 26 }
+            else
+                info.hideButtonPos = { 100, 100 }
+            end
+        end
+        lastAutoRefresh = -AUTO_REFRESH_SECONDS -- refresh this character's data right away
+    end
+
+    if (not infoVisible[1]) then return end
+
+    -- Refresh the current character's data every 60 seconds, but only while this window is open.
+    local nowClock = os.clock()
+    if (nowClock - lastAutoRefresh >= AUTO_REFRESH_SECONDS) then
+        lastAutoRefresh = nowClock
+        pcall(info.CollectInfo)
+        if (checkparam_on_info) then
+            pcall(BeginCapture, true, checkparam_hide_on_refresh)
+        end
+    end
+
+    if (infoFocus) then
+        infoFocus = false
+        if (imgui.SetNextWindowFocus ~= nil) then imgui.SetNextWindowFocus() end
+    end
+    -- The separate Show / Hide button. It is always on screen while the window is in use: it reads
+    -- Show while the window is hidden and Hide while it is showing, so the window can be hidden
+    -- from here or from the Hide button inside the window.
+    do
+        local p = info.hideButtonPos or { 100, 100 }
+        imgui.SetNextWindowPos(p, ImGuiCond_Always)
+        imgui.PushStyleVar(ImGuiStyleVar_WindowPadding, { 0, 0 })
+        local flags = bit.bor(ImGuiWindowFlags_NoTitleBar, ImGuiWindowFlags_NoResize,
+            ImGuiWindowFlags_NoScrollbar, ImGuiWindowFlags_NoCollapse, ImGuiWindowFlags_NoMove,
+            ImGuiWindowFlags_AlwaysAutoResize, ImGuiWindowFlags_NoBackground, ImGuiWindowFlags_NoSavedSettings)
+        if (imgui.Begin('Character Info##shown', { true }, flags)) then
+            local clicked = imgui.Button((info.windowHidden and 'Show' or 'Hide') .. '##infowindow')
+            -- Shift + left click on the Show button picks it up; it follows the mouse until the
+            -- button is released. A click that moved it does not show the window.
+            local okS, shift = pcall(function() return imgui.GetIO().KeyShift == true end)
+            shift = okS and shift
+            local okM, a, b = pcall(imgui.GetMousePos)
+            local mx, my = nil, nil
+            if (okM) then
+                if (type(a) == 'table') then mx, my = a.x or a[1], a.y or a[2] else mx, my = a, b end
+            end
+            if (info.showDrag ~= nil) then
+                if (imgui.IsMouseDown(0) and mx ~= nil) then
+                    local nx, ny = mx - info.showDrag[1], my - info.showDrag[2]
+                    if (nx ~= p[1] or ny ~= p[2]) then info.showDrag[3] = true end
+                    info.hideButtonPos = { nx, ny }
+                    info.showMoved = true
+                else
+                    if (info.showDrag[3]) then
+                        clicked = false
+                        info.windowSettings = info.windowSettings or {}
+                        info.windowSettings.showX, info.windowSettings.showY = info.hideButtonPos[1], info.hideButtonPos[2]
+                        info.SaveWindowSettings()
+                    end
+                    info.showDrag = nil
+                end
+            elseif (shift and mx ~= nil and imgui.IsItemHovered() and imgui.IsMouseClicked(0)) then
+                info.showDrag = { mx - p[1], my - p[2], false }
+            end
+            if (clicked and not shift and info.showDrag == nil) then info.windowHidden = not info.windowHidden end
+        end
+        imgui.End()
+        imgui.PopStyleVar(1)
+        if (info.windowHidden) then return end
+    end
+
+    local ws = info.windowSettings or {}
+    if (not info.windowApplied) then
+        info.windowApplied = true
+        if (tonumber(ws.winX) and tonumber(ws.winY)) then imgui.SetNextWindowPos({ ws.winX, ws.winY }, ImGuiCond_Always) end
+        if (tonumber(ws.winW) and tonumber(ws.winH)) then
+            imgui.SetNextWindowSize({ ws.winW, ws.winH }, ImGuiCond_Always)
+        else
+            imgui.SetNextWindowSize({ 480, 420 }, ImGuiCond_FirstUseEver)
+        end
+    end
+    if (imgui.Begin('Character Info', infoVisible)) then
+        -- Save the window's spot and size once it stops moving (mouse released).
+        if (not imgui.IsMouseDown(0)) then
+            local okP, wx, wy = pcall(imgui.GetWindowPos)
+            if (okP and type(wx) == 'table') then wx, wy = wx.x or wx[1], wx.y or wx[2] end
+            local ww, wh = imgui.GetWindowWidth(), imgui.GetWindowHeight()
+            if (okP and wx ~= nil and (wx ~= ws.winX or wy ~= ws.winY or ww ~= ws.winW or wh ~= ws.winH)) then
+                info.windowSettings = ws
+                ws.winX, ws.winY, ws.winW, ws.winH = wx, wy, ww, wh
+                info.SaveWindowSettings()
+            end
+        end
+        if (imgui.BeginCombo('Character', infoSelected or 'none')) then
+            for _, n in ipairs(SortedKeys(infoData)) do
+                if (imgui.Selectable(n, n == infoSelected)) then infoSelected = n end
+            end
+            imgui.EndCombo()
+        end
+
+        -- Hide button at the top right: hides the whole window except a Show button in its place.
+        do
+            local bw = imgui.CalcTextSize('Hide') + 8
+            imgui.SameLine(math.max(imgui.GetWindowWidth() - bw - 10, 0))
+            local bx, by = imgui.GetCursorScreenPos()
+            info.lastHideButtonPos = { bx, by } -- used when the X hides the window
+            if (imgui.Button('Hide##infowindow')) then
+                -- The Show button appears where Hide was, unless it was moved with Shift + drag
+                -- (then it keeps that spot until the addon is reloaded).
+                if (not info.showMoved) then info.hideButtonPos = { bx, by } end
+                info.windowHidden = true
+            end
+        end
+
+        local d = infoSelected and infoData[infoSelected]
+        if (d) then
+            imgui.TextDisabled('Last updated: ' .. os.date('%Y-%m-%d %H:%M', d.updated))
+
+            -- Total gil across every saved character.
+            local totalGil = 0
+            for _, c in pairs(infoData) do totalGil = totalGil + (c.gil or 0) end
+            imgui.SameLine()
+            imgui.Text('   Total gil: ' .. FormatNumber(totalGil))
+            if (imgui.BeginTabBar('infotabs')) then
+                if (imgui.BeginTabItem('Status')) then
+                    DrawStatus(d)
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Jobs')) then
+                    if (imgui.BeginTable('jobs', 2, ImGuiTableFlags_RowBg)) then
+                        for _, id in ipairs(SortedKeys(JobNames)) do
+                            imgui.TableNextRow()
+                            imgui.TableSetColumnIndex(0); imgui.Text(JobNames[id])
+                            imgui.TableSetColumnIndex(1); imgui.Text(tostring(d.jobs[id] or 0))
+                        end
+                        imgui.EndTable()
+                    end
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Combat')) then
+                    DrawSkillTable('combat', CombatSkills, d.combat, false)
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Crafting')) then
+                    DrawSkillTable('crafts', CraftSkills, d.crafts, true)
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Magic')) then
+                    DrawSkillTable('magic', MagicSkills, d.magic, false)
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Rank')) then
+                    DrawRank(d)
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Currencies')) then
+                    DrawCurrencies(d)
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Resets')) then
+                    DrawResets(d)
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Warps')) then
+                    DrawWarps(d)
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Key Items')) then
+                    DrawKeyItems(d)
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Quests')) then
+                    DrawLog(d, 'quests', QuestAreas)
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Missions')) then
+                    DrawLog(d, 'missions', MissionAreas)
+                    imgui.EndTabItem()
+                end
+                -- /find selects this tab on the frame after it is typed.
+                local itemsFlags = info.selectItemsTab and (ImGuiTabItemFlags_SetSelected or 2) or 0
+                info.selectItemsTab = false
+                local itemsOpen
+                if (itemsFlags ~= 0) then
+                    itemsOpen = imgui.BeginTabItem('Items', nil, itemsFlags)
+                else
+                    itemsOpen = imgui.BeginTabItem('Items')
+                end
+                if (itemsOpen) then
+                    Items.Draw()
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Metrics')) then
+                    info.metrics.Draw()
+                    imgui.EndTabItem()
+                end
+                imgui.EndTabBar()
+            end
+        else
+            imgui.Text('No data saved yet.')
+        end
+    end
+    imgui.End()
+
+    -- The window's X hides it like the Hide button instead of closing it (/info does the same).
+    if (not infoVisible[1]) then
+        infoVisible[1] = true
+        if (not info.showMoved and info.lastHideButtonPos ~= nil) then info.hideButtonPos = info.lastHideButtonPos end
+        info.windowHidden = true
+    end
+end
+-- ===== end /info popup =====
+
+-- ===== Bottom bar =====
+-- A small always-on bar: job, EXP, EXP/hr, TNL and, only while the EXP boost buff is on, its
+-- details. Drag it to move it, drag its lower right corner to size it.
+local barFile = infoDir .. '\\bar_settings.lua'
+local bar = { visible = true, x = 0, y = 600, w = 870, h = 24 }
+local barApply = false -- true: force the saved position and size on the next frame
+
+local function SaveBar()
+    ashita.fs.create_dir(infoDir)
+    local f = io.open(barFile, 'w')
+    if (not f) then return end
+    f:write('return ' .. Serialize(bar))
+    f:close()
+end
+
+-- Default place is the bottom left corner of the screen.
+local function DefaultBarPosition()
+    pcall(function() bar.y = imgui.GetIO().DisplaySize.y - bar.h end)
+    bar.x = 0
+end
+
+local function LoadBar()
+    DefaultBarPosition()
+    local saved = ReadInfo(barFile)
+    if (type(saved) == 'table') then
+        for k, v in pairs(saved) do bar[k] = v end
+        -- A bar saved at the old, taller size is shrunk, keeping its bottom edge where it was.
+        if (bar.h == 32) then bar.y, bar.h = bar.y + 8, 24 end
+    end
+end
+
+-- /info bar : show or hide.  /info bar width <n>  /info bar pos <x> <y>  /info bar reset
+function info.BarCommand(what, a, b)
+    local function say(msg) print(chat.header('InfoExporter'):append(chat.message(msg))) end
+    what = what and what:lower() or nil
+    if (what == nil) then
+        bar.visible = not bar.visible
+        say('Bottom bar ' .. (bar.visible and 'shown.' or 'hidden.'))
+    elseif (what == 'width' and tonumber(a) ~= nil) then
+        bar.w = math.max(tonumber(a), 300)
+    elseif (what == 'pos' and tonumber(a) ~= nil and tonumber(b) ~= nil) then
+        bar.x, bar.y = tonumber(a), tonumber(b)
+    elseif (what == 'reset') then
+        bar.visible, bar.w = true, 870
+        DefaultBarPosition()
+    else
+        say('Usage: /info bar  |  /info bar width <n>  |  /info bar pos <x> <y>  |  /info bar reset')
+        return
+    end
+    barApply = true
+    SaveBar()
+end
+
+-- The bar uses its own bold Windows font, which stays sharp. Change BAR_FONT_SIZE to resize the
+-- text (16 fits the bar's height), then reload the addon.
+local BAR_FONT_FILE = 'C:\\Windows\\Fonts\\tahomabd.ttf'
+local BAR_FONT_SIZE = 16
+local barFont = nil
+
+-- Called once from the load event, because fonts must not be added while a frame is being drawn.
+local function LoadBarFont()
+    local ok, font = pcall(function() return imgui.AddFontFromFileTTF(BAR_FONT_FILE, BAR_FONT_SIZE) end)
+    if (ok) then barFont = font end
+end
+
+-- Returns true if the font was pushed and needs a PopFont.
+local function PushBarFont()
+    if (barFont == nil) then return false end
+    -- Newer Ashita takes a size here; older versions only take the font.
+    return pcall(imgui.PushFont, barFont, BAR_FONT_SIZE) or pcall(imgui.PushFont, barFont)
+end
+
+local function BarText(text, y, color)
+    if (color ~= nil) then imgui.PushStyleColor(ImGuiCol_Text, color) end
+    imgui.SetCursorPos({ imgui.GetCursorPosX(), y })
+    -- TextUnformatted: a % sign in Text would be read as a format code.
+    imgui.TextUnformatted(text)
+    if (color ~= nil) then imgui.PopStyleColor(1) end
+    imgui.SameLine()
+end
+
+local function TextWidth(text)
+    local ok, w = pcall(function()
+        local size = imgui.CalcTextSize(text)
+        if (type(size) == 'number') then return size end
+        return size.x or size[1]
+    end)
+    return (ok and type(w) == 'number') and w or (#text * 7)
+end
+
+local function DrawBarContents()
+    local player = AshitaCore:GetMemoryManager():GetPlayer()
+    -- Real levels, not the synced ones: GetJobLevel is the level you have on that job, while
+    -- GetMainJobLevel / GetSubJobLevel drop to the sync level. The sub job is capped at half the main.
+    local mainId = player:GetMainJob()
+    local realMain = SafeCall(player, { 'GetJobLevel' }, mainId)
+    if (realMain <= 0) then realMain = player:GetMainJobLevel() end
+    local job = (JobNames[mainId] or '?') .. tostring(realMain)
+    local sub = player:GetSubJob()
+    if (sub > 0) then
+        local realSub = SafeCall(player, { 'GetJobLevel' }, sub)
+        if (realSub <= 0) then realSub = player:GetSubJobLevel() else realSub = math.min(realSub, math.floor(realMain / 2)) end
+        job = job .. ' / ' .. (JobNames[sub] or '?') .. tostring(realSub)
+    end
+
+    local cur = SafeCall(player, { 'GetExpCurrent' })
+    local max = SafeCall(player, { 'GetExpNeeded' })
+    local frac = (max > 0) and math.min(cur / max, 1) or 0
+
+    local y = imgui.GetCursorPosY()
+    local height = imgui.GetTextLineHeight()
+    local function Progress(value, width, overlay)
+        imgui.SetCursorPos({ imgui.GetCursorPosX(), y })
+        imgui.ProgressBar(value, { width, height }, overlay or '')
+        imgui.SameLine()
+    end
+
+    BarText(string.format('%s   XP: %d/%d', job, cur, max), y)
+    BarText(string.format('%d%%', math.floor(frac * 100)), y, { 1.0, 0.4, 0.4, 1.0 })
+    BarText(string.format('(%s XP/hr)  TNL: %d', FormatNumber(ExpPerHour()), math.max(max - cur, 0)), y)
+
+    -- Whatever width is left goes to the EXP bar, shared with the buff's while it is on.
+    local left = math.max(imgui.GetWindowWidth() - imgui.GetCursorPosX() - 8, 50)
+    if (not HasDedication()) then
+        Progress(frac, left)
+        return
+    end
+
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    local boost = infoData[name] and infoData[name].dedication
+    local label = 'Exp Buff: ' .. (boost and FormatNumber(boost.max - boost.got) or '?')
+    local bars = math.max(left - TextWidth(label) - 20, 100)
+    local xpWidth = math.floor(bars * 0.6)
+    Progress(frac, xpWidth)
+    BarText(label, y)
+    -- This bar shows what is left, so it drains as you gain EXP.
+    local width = math.max(imgui.GetWindowWidth() - imgui.GetCursorPosX() - 8, 40)
+    -- The item's name goes inside the bar, dimmer than the rest. The long name is shortened if
+    -- it does not fit.
+    local title = boost and boost.name or 'item unknown'
+    if (TextWidth(title) > width - 8) then title = title:gsub('^Tales of the ', '') end
+    -- ImGui places a progress bar's own overlay text just past the fill, so it moves as the bar
+    -- drains. Draw the bar empty of text and put the name over its middle instead.
+    local barX = imgui.GetCursorPosX()
+    Progress(boost and (boost.max - boost.got) / boost.max or 0, width)
+    imgui.SetCursorPos({ barX + math.max((width - TextWidth(title)) / 2, 0), y })
+    BarText(title, y, { 0.65, 0.65, 0.65, 1.0 })
+end
+
+local function DrawBar()
+    if (not bar.visible or not IsLoggedIn()) then return end
+
+    local cond = barApply and ImGuiCond_Always or ImGuiCond_FirstUseEver
+    imgui.SetNextWindowPos({ bar.x, bar.y }, cond)
+    imgui.SetNextWindowSize({ bar.w, bar.h }, cond)
+    local applied = barApply
+    barApply = false
+
+    local flags = bit.bor(ImGuiWindowFlags_NoTitleBar, ImGuiWindowFlags_NoScrollbar,
+        ImGuiWindowFlags_NoCollapse, ImGuiWindowFlags_NoFocusOnAppearing)
+    imgui.PushStyleVar(ImGuiStyleVar_WindowPadding, { 8, 4 })
+    imgui.PushStyleVar(ImGuiStyleVar_WindowMinSize, { 100, 16 }) -- allow a bar shorter than the default minimum
+    imgui.PushStyleVar(ImGuiStyleVar_FramePadding, { 4, 0 })      -- keeps text after a progress bar level
+    if (imgui.Begin('InfoExporterBar', { true }, flags)) then
+        local pushed = PushBarFont()
+        local ok, err = pcall(DrawBarContents)
+        if (pushed) then imgui.PopFont() end
+        if (not ok) then imgui.Text('Bar error: ' .. tostring(err)) end
+
+        -- Remember where it was dragged or sized to, once the mouse is released.
+        if (not applied and not imgui.IsMouseDown(0)) then
+            local x, y = imgui.GetWindowPos()
+            local w, h = imgui.GetWindowWidth(), imgui.GetWindowHeight()
+            if (x ~= bar.x or y ~= bar.y or w ~= bar.w or h ~= bar.h) then
+                bar.x, bar.y, bar.w, bar.h = x, y, w, h
+                SaveBar()
+            end
+        end
+    end
+    imgui.End()
+    imgui.PopStyleVar(3)
+end
+-- ===== end bottom bar =====
+
+-- ===== Gil / items window =====
+-- Small window: this character's gil, gil across all saved characters, Silent Oil and Prism Powder
+-- counts, the charges left on a Chariot Band, and the total charges left across all Warp Cudgels
+-- and Reraise Earrings. /info gil shows or hides it.
+-- Item IDs are from memory (Instant Warp = 4181, Instant Reraise = 4182); verify on first run.
+-- Shihei = 1179, Shinobi-Tabi = 1194 (also from memory).
+local TallyItems = { silentoil = 4165, prismpowder = 4164, instantwarp = 4181, instantreraise = 4182,
+                     shihei = 1179, shinobitabi = 1194 }
+-- EXP rings. A row (and its recast countdown) is shown only for the rings this character owns.
+-- Charges per the HorizonXI wiki: Chariot 3, Emperor 5, Empress 10. Matched by id or by name.
+local RINGS = {
+    { key = 'chariot', id = 15761, name = 'chariot band', label = 'Chariot Band', max = 3 },
+    { key = 'emperor', id = 15763, name = 'emperor band', label = 'Emperor Band', max = 5 },
+    { key = 'empress', id = 15762, name = 'empress band', label = 'Empress Band', max = 10 },
+}
+-- Job food: a bottom row for the current main job's food, counted by item name. `colors` is
+-- 'stock' (Silent Oil / Prism Powder breakpoints) or 'tool' (Shihei / Shinobi-Tabi breakpoints).
+-- Job ids: 3 = WHM, 7 = PLD, 9 = BST, 15 = SMN.
+local JOB_FOOD = {
+    [9]  = { name = 'tuna sushi',    label = 'Tuna Sushi',    colors = 'stock' },
+    [7]  = { name = 'ikra gunkan',   label = 'Ikra Gunkan',   colors = 'stock' },
+    [3]  = { name = 'wizard cookie', label = 'Wizard Cookie', colors = 'tool' },
+    [15] = { name = 'wizard cookie', label = 'Wizard Cookie', colors = 'tool' },
+}
+-- Charged items that are added up across every copy you own. `max` is the charges one fresh item
+-- holds, so 2 cudgels with 30 charges each show 60/60. Items are matched by their in-game name,
+-- so no item ID is needed. Warp Cudgel holds 30 charges and Reraise Earring holds 10.
+local CHARGE_ITEMS = {
+    warpcudgel     = { name = 'warp cudgel',     max = 30, label = 'Warp Cudgel' },
+    reraiseearring = { name = 'reraise earring', max = 10, label = 'Reraise Earring' },
+    reraisehairpin = { name = 'reraise hairpin', max = 10, label = 'Reraise Hairpin' },
+}
+local itemNameCache = {} -- item id -> lowercase English name (false if it has none)
+local function ItemNameLower(id)
+    local c = itemNameCache[id]
+    if (c ~= nil) then return c end
+    local ok, name = pcall(function()
+        local res = AshitaCore:GetResourceManager():GetItemById(id)
+        if (res == nil) then return nil end
+        local n = res.Name
+        if (type(n) == 'string') then return n end
+        if (type(n) == 'table' or type(n) == 'userdata') then return n[1] end
+        return nil
+    end)
+    if (ok and type(name) == 'string' and name ~= '') then
+        itemNameCache[id] = name:lower()
+    else
+        itemNameCache[id] = false
+    end
+    return itemNameCache[id]
+end
+-- ASSUMPTION: a charged item stores its remaining charges in byte 1 (0-based) of the item's extra
+-- data. If the window shows the wrong number, run /info chariot and send me the bytes it prints.
+local CHARGE_BYTE = 1
+local tallyVisible = { true }
+local tally = { gil = nil, silentoil = 0, prismpowder = 0, instantwarp = 0, instantreraise = 0, shihei = 0, shinobitabi = 0, charges = nil, rawExtra = nil, charged = {}, scanned = 0 }
+
+-- Returns byte `i` (0-based) of an item's extra data, whether the client hands it over as a string or a table.
+local function ExtraByte(it, i)
+    local ok, v = pcall(function()
+        local ex = it.Extra
+        if (type(ex) == 'string') then return ex:byte(i + 1) end
+        if (type(ex) == 'table') then return ex[i + 1] or ex[i] end
+        return nil
+    end)
+    return ok and v or nil
+end
+
+local function ExtraHex(it)
+    local parts = {}
+    for i = 0, 23 do
+        local b = ExtraByte(it, i)
+        if (b == nil) then break end
+        parts[#parts + 1] = string.format('%02X', b)
+    end
+    return table.concat(parts, ' ')
+end
+
+-- Charged items keep their next-use time in bytes 4-7 of the extra data (seconds since the
+-- Vana'diel epoch, which is 1009810800 in Unix time). Returns the Unix time the item can be used
+-- again, or nil if it can't be read.
+-- ASSUMPTION: the layout was worked out from your /info charges dump; if a countdown looks wrong, send me the bytes.
+local VANA_EPOCH = 1009810800
+local function ReadyAt(it)
+    local b0, b1, b2, b3 = ExtraByte(it, 4), ExtraByte(it, 5), ExtraByte(it, 6), ExtraByte(it, 7)
+    if (b0 == nil or b1 == nil or b2 == nil or b3 == nil) then return nil end
+    local v = b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+    if (v == 0) then return nil end
+    local t = v + VANA_EPOCH
+    if (t > os.time() + 10 * 86400) then return nil end -- not a plausible time
+    return t
+end
+
+-- Rescans the bags at most once a second (a full scan is ~1000 calls, too many to do every frame).
+local function RefreshTally()
+    if (os.clock() - tally.scanned < 1) then return end
+    tally.scanned = os.clock()
+
+    local ok, gil = pcall(GetGil)
+    tally.gil = (ok and type(gil) == 'number') and gil or tally.gil
+
+    local counts = { silentoil = 0, prismpowder = 0, instantwarp = 0, instantreraise = 0, shihei = 0, shinobitabi = 0 }
+    local rings = {}
+    for _, r in ipairs(RINGS) do rings[r.key] = { count = 0, charges = nil, raw = nil, coolAt = nil, readyCount = 0 } end
+    local jobId = 0
+    pcall(function() jobId = AshitaCore:GetMemoryManager():GetPlayer():GetMainJob() or 0 end)
+    local food = JOB_FOOD[jobId]
+    local foodCount = 0
+    local charged = {}
+    for key in pairs(CHARGE_ITEMS) do charged[key] = { count = 0, left = 0, bad = false, raw = nil, coolAt = nil, readyCount = 0 } end
+    pcall(function()
+        local inv = AshitaCore:GetMemoryManager():GetInventory()
+        for container = 0, 12 do
+            if (container ~= 3) then -- skip the temporary container
+                local max = inv:GetContainerCountMax(container)
+                for slot = 0, max do
+                    local it = inv:GetContainerItem(container, slot)
+                    if (it ~= nil) then
+                        for key, id in pairs(TallyItems) do
+                            if (it.Id == id) then counts[key] = counts[key] + (it.Count or 0) end
+                        end
+                        local lname = ItemNameLower(it.Id)
+                        if (food ~= nil and lname == food.name) then foodCount = foodCount + (it.Count or 0) end
+                        for _, r in ipairs(RINGS) do
+                            if (it.Id == r.id or lname == r.name) then
+                                local rr = rings[r.key]
+                                rr.count = rr.count + 1
+                                local b = ExtraByte(it, CHARGE_BYTE)
+                                -- With several of the same band, show the one with the most charges.
+                                if (b ~= nil and (rr.charges == nil or b > rr.charges)) then rr.charges = b end
+                                rr.raw = rr.raw or ExtraHex(it)
+                                -- A band that is cooling down sets the countdown (the longest one if several);
+                                -- bands that can be used right now are counted as ready.
+                                local ra = ReadyAt(it)
+                                if (b == nil or b > 0) then
+                                    if (ra ~= nil and ra > os.time()) then
+                                        if (rr.coolAt == nil or ra > rr.coolAt) then rr.coolAt = ra end
+                                    else
+                                        rr.readyCount = rr.readyCount + 1
+                                    end
+                                end
+                            end
+                        end
+                        for key, ci in pairs(CHARGE_ITEMS) do
+                            if (lname == ci.name) then
+                                local c = charged[key]
+                                c.count = c.count + 1
+                                local b = ExtraByte(it, CHARGE_BYTE)
+                                if (b ~= nil and b <= ci.max) then
+                                    c.left = c.left + b
+                                else
+                                    c.bad = true -- unreadable or out of range: the charge byte guess is off
+                                end
+                                c.raw = c.raw or ExtraHex(it)
+                                local ra = ReadyAt(it)
+                                if (b == nil or b > 0) then
+                                    if (ra ~= nil and ra > os.time()) then
+                                        if (c.coolAt == nil or ra > c.coolAt) then c.coolAt = ra end
+                                    else
+                                        c.readyCount = c.readyCount + 1
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end)
+    tally.silentoil, tally.prismpowder = counts.silentoil, counts.prismpowder
+    tally.instantwarp, tally.instantreraise = counts.instantwarp, counts.instantreraise
+    tally.shihei, tally.shinobitabi = counts.shihei, counts.shinobitabi
+    tally.rings = rings
+    tally.food, tally.foodCount = food, foodCount
+    tally.charged = charged
+end
+
+-- /info chariot or /info charges : prints the raw extra data of the charged items, to check CHARGE_BYTE.
+function info.PrintChariotExtra()
+    RefreshTally()
+    local function say(msg) print(chat.header('InfoExporter'):append(chat.message(msg))) end
+    for _, r in ipairs(RINGS) do
+        local rr = tally.rings and tally.rings[r.key]
+        say((rr and rr.raw) and (r.label .. ' extra data: ' .. rr.raw) or ('No ' .. r.label .. ' found in your bags.'))
+    end
+    for key, ci in pairs(CHARGE_ITEMS) do
+        local c = tally.charged[key]
+        if (c == nil or c.count == 0) then
+            say('No ' .. ci.label .. ' found in your bags.')
+        else
+            say(ci.label .. ' x' .. c.count .. ' (first one) extra data: ' .. (c.raw or '?'))
+        end
+    end
+end
+
+-- Drawn on ImGui's background draw list, which renders behind every ImGui window, so other
+-- addons' windows and icons (e.g. XIUI buff icons) always appear on top of it. It is not
+-- draggable: move it with /info gil pos <x> <y>.
+local tallyPos = { x = 20, y = 200 }
+local tallyFile = infoDir .. '\\tally_settings.lua'
+local tallyDrag = nil       -- { dx, dy } while being dragged: mouse offset from the panel's corner
+local tallyPrevDown = false -- was the left mouse button down last frame (to catch the click itself)
+
+local function SaveTallyPos()
+    ashita.fs.create_dir(infoDir)
+    local f = io.open(tallyFile, 'w')
+    if (not f) then return end
+    f:write('return ' .. Serialize(tallyPos))
+    f:close()
+end
+
+local function LoadTallyPos()
+    local saved = ReadInfo(tallyFile)
+    if (type(saved) == 'table' and tonumber(saved.x) and tonumber(saved.y)) then
+        tallyPos.x, tallyPos.y = saved.x, saved.y
+    end
+    if (type(saved) == 'table') then
+        tallyPos.collapsed = (saved.collapsed == true)
+        -- cx / cy: where the collapsed panel (Gil, Total gil, Show) sits. Unset: same spot as the full panel.
+        if (tonumber(saved.cx) and tonumber(saved.cy)) then tallyPos.cx, tallyPos.cy = saved.cx, saved.cy end
+    end
+end
+
+local function MousePos()
+    local ok, a, b = pcall(imgui.GetMousePos)
+    if (not ok) then return nil end
+    if (type(a) == 'table') then return a.x or a[1], a.y or a[2] end
+    return a, b
+end
+
+local function ShiftHeld()
+    local ok, v = pcall(function() return imgui.GetIO().KeyShift end)
+    return ok and v == true
+end
+
+local function DrawTallyWindow()
+    if (not tallyVisible[1] or not IsLoggedIn()) then return end
+    RefreshTally()
+
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+
+    -- Every saved character's gil, with this character's live value in place of its saved one.
+    local totalGil = 0
+    for n, c in pairs(infoData) do
+        if (n ~= name) then totalGil = totalGil + (c.gil or 0) end
+    end
+    totalGil = totalGil + (tally.gil or ((infoData[name] and infoData[name].gil) or 0))
+
+    local WHITE, GREEN = { 1, 1, 1, 1 }, { 0.4, 1.0, 0.4, 1 }
+    local RED, ORANGE = { 1.0, 0.3, 0.3, 1 }, { 1.0, 0.65, 0.1, 1 }
+
+    -- Gil: green at 20,000 or more, red below it (each row on its own).
+    local function GilColor(v) return (v ~= nil and v < 20000) and RED or GREEN end
+    -- Silent Oil / Prism Powder: green above 7, orange from 7 down to 3, red at 2, 1 or 0.
+    local function StockColor(n) return (n >= 8) and GREEN or ((n >= 3) and ORANGE or RED) end
+    -- Shihei / Shinobi-Tabi: green above 20, orange from 20 down to 6, red at 5 or fewer.
+    local function ToolColor(n) return (n >= 21) and GREEN or ((n >= 6) and ORANGE or RED) end
+    -- Instant Warp / Reraise: green when you have one, red when you don't.
+    local function ScrollColor(n) return (n >= 1) and GREEN or RED end
+
+    -- Warp Cudgel / Reraise Earring: total uses left across every copy, over the total they hold
+    -- when full (3 cudgels at 10 uses each = 30/30). Colored like Silent Oil: green above 7,
+    -- orange from 7 down to 3, red at 2 or fewer. None owned shows 0/0 in red.
+    local function ChargedRow(key)
+        local ci, c = CHARGE_ITEMS[key], tally.charged[key]
+        if (c == nil or c.count == 0) then
+            return ci.label .. ': 0/0', RED
+        elseif (c.bad) then
+            return ci.label .. ': ? (try /info charges)', WHITE
+        end
+        return ci.label .. ': ' .. c.left .. '/' .. (c.count * ci.max), StockColor(c.left)
+    end
+    local cudgelText, cudgelColor = ChargedRow('warpcudgel')
+    local earringText, earringColor = ChargedRow('reraiseearring')
+    local hairpinText, hairpinColor = ChargedRow('reraisehairpin')
+
+    local lines = {
+        { 'Gil: ' .. (tally.gil and FormatNumber(tally.gil) or '?'), GilColor(tally.gil) },
+        { 'Total gil: ' .. FormatNumber(totalGil), GilColor(totalGil) },
+        { 'Silent Oil: ' .. tally.silentoil, StockColor(tally.silentoil) },
+        { 'Prism Powder: ' .. tally.prismpowder, StockColor(tally.prismpowder) },
+        { 'Shihei: ' .. tally.shihei, ToolColor(tally.shihei) },
+        { 'Shinobi-Tabi: ' .. tally.shinobitabi, ToolColor(tally.shinobitabi) },
+        { 'Instant Warp: ' .. tally.instantwarp .. '/1', ScrollColor(tally.instantwarp) },
+        { 'Instant Reraise: ' .. tally.instantreraise .. '/1', ScrollColor(tally.instantreraise) },
+        { cudgelText, cudgelColor },
+        { earringText, earringColor },
+        { hairpinText, hairpinColor },
+    }
+
+    -- Recast countdowns: a row under the item, only while it is still counting down. With several
+    -- copies the row shows the one that comes back first, and disappears once any copy is usable.
+    local function FormatWait(sec)
+        return string.format('%d:%02d:%02d', math.floor(sec / 3600), math.floor(sec / 60) % 60, sec % 60)
+    end
+    local function AddRecast(label, coolAt, readyCount)
+        if (coolAt == nil) then return end
+        local left = coolAt - os.time()
+        if (left > 0) then
+            local extra = ((readyCount or 0) > 0) and ('  (' .. readyCount .. ' ready)') or ''
+            lines[#lines + 1] = { label .. ' recast: ' .. FormatWait(left) .. extra, ORANGE, label, 1 }
+        end
+    end
+    -- EXP rings (Chariot / Emperor / Empress Band): only the ones owned get a row.
+    -- Colors: red at 0 charges, orange at 1, green at 2 or more.
+    for _, r in ipairs(RINGS) do
+        local rr = (tally.rings or {})[r.key]
+        if (rr ~= nil and rr.count > 0) then
+            if (rr.charges == nil or rr.charges > r.max) then
+                lines[#lines + 1] = { r.label .. ': ? (try /info chariot)', WHITE }
+            else
+                local col = (rr.charges >= 2) and GREEN or ((rr.charges == 1) and ORANGE or RED)
+                lines[#lines + 1] = { r.label .. ': ' .. rr.charges .. ' / ' .. r.max, col }
+            end
+            AddRecast(r.label, rr.coolAt, rr.readyCount)
+        end
+    end
+    -- Job food for the current main job, always the bottom row (rank 4 in the sort below).
+    if (tally.food ~= nil) then
+        local n = tally.foodCount or 0
+        local col = (tally.food.colors == 'tool') and ToolColor(n) or StockColor(n)
+        lines[#lines + 1] = { tally.food.label .. ': ' .. n, col, nil, 0, 4 }
+    end
+    for key, ci in pairs(CHARGE_ITEMS) do
+        local c = tally.charged[key]
+        if (c ~= nil) then AddRecast(ci.label, c.coolAt, c.readyCount) end
+    end
+
+    -- Gil is always first and Total gil second; every other row follows A-Z by label (the text
+    -- starts with the label, so sorting the text works).
+    local function Rank(l)
+        if (l[5] ~= nil) then return l[5] end
+        local text = l[1]
+        if (text:find('^Gil:')) then return 1 end
+        if (text:find('^Total gil:')) then return 2 end
+        return 3
+    end
+    -- A recast row carries its item's label in [3] and 1 in [4], so it sorts right under that item.
+    local function Base(l) return (l[3] or l[1]:match('^(.-):') or l[1]):lower() end
+    table.sort(lines, function(a, b)
+        local ra, rb = Rank(a), Rank(b)
+        if (ra ~= rb) then return ra < rb end
+        local ba, bb = Base(a), Base(b)
+        if (ba ~= bb) then return ba < bb end
+        return (a[4] or 0) < (b[4] or 0)
+    end)
+
+    -- Collapsed with the Hide button on the Gil row: only Gil and Total gil are shown.
+    if (tallyPos.collapsed) then
+        lines = { lines[1], lines[2] }
+    end
+
+    local dl = imgui.GetBackgroundDrawList()
+    local lineH = imgui.GetTextLineHeightWithSpacing()
+    local w = 0
+    for _, l in ipairs(lines) do w = math.max(w, TextWidth(l[1])) end
+
+    -- The full panel and the collapsed one (Gil, Total gil, Show) each have their own saved spot:
+    -- Shift + drag moves whichever one is showing, and Hide / Show jumps to the other one's spot.
+    local px, py = tallyPos.x, tallyPos.y
+    if (tallyPos.collapsed and tallyPos.cx ~= nil) then px, py = tallyPos.cx, tallyPos.cy end
+
+    -- Hide/Show button on the right of the Gil row; the panel gets wider to make room for it.
+    local btnLabel = tallyPos.collapsed and 'Show' or 'Hide'
+    local btnW = math.max(TextWidth('Hide'), TextWidth('Show')) + 8
+    local btnGap = 10
+    w = math.max(w, TextWidth(lines[1][1]) + btnGap + btnW)
+    local btnX1, btnY1 = px + w - btnW, py - 1
+    local btnX2, btnY2 = btnX1 + btnW, btnY1 + lineH - 2
+
+    local SEP_GAP = tallyPos.collapsed and 0 or 8 -- extra space under the two gil rows, where the faint separator line sits
+    local h = #lines * lineH + 6 + SEP_GAP
+
+    -- Shift + left click on the panel picks it up; it follows the mouse until the button is released.
+    local mx, my = MousePos()
+    local down = imgui.IsMouseDown(0)
+    local onBtn = (mx ~= nil and mx >= btnX1 and mx <= btnX2 and my >= btnY1 and my <= btnY2)
+    if (tallyDrag ~= nil) then
+        if (down and mx ~= nil) then
+            if (tallyPos.collapsed) then
+                tallyPos.cx, tallyPos.cy = mx - tallyDrag.dx, my - tallyDrag.dy
+            else
+                tallyPos.x, tallyPos.y = mx - tallyDrag.dx, my - tallyDrag.dy
+            end
+        else
+            tallyDrag = nil
+            SaveTallyPos()
+        end
+    elseif (down and not tallyPrevDown and mx ~= nil and ShiftHeld()
+        and mx >= px - 6 and mx <= px + w + 6
+        and my >= py - 4 and my <= py - 4 + h) then
+        tallyDrag = { dx = mx - px, dy = my - py }
+    elseif (down and not tallyPrevDown and onBtn) then
+        tallyPos.collapsed = not tallyPos.collapsed
+        SaveTallyPos()
+    end
+    tallyPrevDown = down
+    local btnHover = (mx ~= nil and mx >= btnX1 and mx <= btnX2 and my >= btnY1 and my <= btnY2)
+
+    local x, y = px, py
+    if (tallyDrag ~= nil) then -- follow the mouse this frame too
+        if (tallyPos.collapsed and tallyPos.cx ~= nil) then x, y = tallyPos.cx, tallyPos.cy else x, y = tallyPos.x, tallyPos.y end
+        btnX1, btnY1 = x + w - btnW, y - 1
+        btnX2, btnY2 = btnX1 + btnW, btnY1 + lineH - 2
+    end
+    -- Full panel: a faint grey background that is more solid, so the text is always easy to read.
+    -- Collapsed panel (Gil, Total gil, Show): the lighter see-through black.
+    local bg = tallyPos.collapsed and { 0, 0, 0, 0.5 } or { 0.22, 0.22, 0.22, 0.85 }
+    dl:AddRectFilled({ x - 6, y - 4 }, { x + w + 6, y + #lines * lineH + 2 + SEP_GAP },
+        imgui.GetColorU32(bg), 4)
+    if (not tallyPos.collapsed) then
+        local sepY = y + 2 * lineH + SEP_GAP / 2 - 2
+        dl:AddLine({ x - 2, sepY }, { x + w + 2, sepY }, imgui.GetColorU32({ 1, 1, 1, 0.12 }), 1)
+    end
+    dl:AddRectFilled({ btnX1, btnY1 }, { btnX2, btnY2 },
+        imgui.GetColorU32(btnHover and { 0.35, 0.45, 0.65, 0.9 } or { 0.25, 0.3, 0.45, 0.8 }), 3)
+    dl:AddText({ btnX1 + (btnW - TextWidth(btnLabel)) / 2, btnY1 + 1 }, imgui.GetColorU32({ 1, 1, 1, 1 }), btnLabel)
+    for i, l in ipairs(lines) do
+        dl:AddText({ x, y + (i - 1) * lineH + (i > 2 and SEP_GAP or 0) }, imgui.GetColorU32(l[2]), l[1])
+    end
+end
+-- ===== end gil / items window =====
+
+-- ===== Metrics tab =====
+-- Runs a copy of the Metrics addon (by Metra) inside this addon and draws it in the Metrics tab.
+-- The Metrics code itself is not copied into this file: it is loaded from a Metrics folder, the
+-- first one found of
+--   addons\infoexporter\metrics\   (a copy of the metrics folder placed next to this file)
+--   addons\metrics\                (the normal Metrics install)
+-- Unload the standalone Metrics addon (/addon unload metrics) so it is not running twice.
+-- Its settings are saved under config\addons\infoexporter\ and its exports in config\Metrics\.
+-- Kept in the `info` table, not a new local, because the main chunk is near the 200 local limit.
+info.metrics = (function()
+    local M = { ok = false, err = nil, dir = nil }
+
+    local install = AshitaCore:GetInstallPath()
+    for _, d in ipairs({ install .. 'addons\\infoexporter\\metrics\\', install .. 'addons\\metrics\\' }) do
+        if (ashita.fs.exists(d .. 'initialization.lua') and ashita.fs.exists(d .. 'handlers\\_handler.lua')) then
+            M.dir = d
+            break
+        end
+    end
+    if (M.dir == nil) then
+        M.err = 'Metrics folder not found (looked in addons\\infoexporter\\metrics and addons\\metrics).'
+        return M
+    end
+
+    -- Same setup as metrics.lua, minus its window drawing (that happens in the tab instead).
+    local ok, e = pcall(function()
+        package.path = M.dir .. '?.lua;' .. package.path
+        _Globals = { }
+        _Globals.Initialized = false
+        SettingsFile = require('settings')
+        Socket       = require('socket')
+        Timers       = require('timers')
+        Metrics      = T{ }
+        FFI = require('ffi')
+        pcall(FFI.cdef, [[ int32_t memcmp(const void* buff1, const void* buff2, size_t count); ]])
+        LastChunkBuffer    = T{ }
+        CurrentChunkBuffer = T{ }
+        for _, m in ipairs({
+            'version', 'resources._resource', 'database._database', 'file', 'throttling', 'performance',
+            'ashita._ashita', 'handlers._handler', 'windows.!manager', 'columns.!column',
+            'modules.config._config', 'modules.exp._exp', 'modules.loot._loot', 'modules.parse._parse',
+            'modules.focus._focus', 'modules.battle log._battle_log', 'modules.report._report',
+            'modules.overview._overview', 'modules.hub.!hub', 'modules.debug.!debug', 'commands',
+            'horizon', 'initialization',
+        }) do
+            require(m)
+        end
+    end)
+    if (not ok) then
+        M.err = 'Metrics failed to load: ' .. tostring(e)
+        return M
+    end
+    M.ok = true
+
+    local function Ready()
+        return M.ok and _Globals.Initialized and Ashita.Player.IsLoggedIn()
+    end
+
+    -- Per-frame work from Metrics' d3d_present handler (runs even while the tab is not shown).
+    function M.Tick()
+        if (not Ready()) then return end
+        local tickOk, tickErr = pcall(function()
+            Throttle.Throttle()
+            XP.Initialize()
+            Ashita.Party.CheckRefreshTime()
+            Ashita.Party.Refresh()
+            WindowManager.CheckMouse()
+            Timers.Cycle(Timers.Types.AUTOPAUSE)
+            Timers.Cycle(Timers.Types.DPS)
+        end)
+        if (not tickOk) then M.lastError = tostring(tickErr) end
+
+        -- Metrics' pop-up windows stay their own windows: the settings window (opened by the
+        -- settings buttons, e.g. the one in the Parse tab), the overview and the debug window.
+        -- Each only draws while Metrics has it open.
+        if (M.popupError == nil and not WindowManager.ShouldHideFromMenu() and not WindowManager.IsMasked()) then
+            local popOk, popErr = pcall(function()
+                Overview.Window.Populate(Overview.Content)
+                Config.Window.Populate(Config.Content)
+                Debug.Window.Populate(Debug.Content)
+            end)
+            if (not popOk) then M.popupError = tostring(popErr) end
+        end
+    end
+
+    -- Metrics' packet_in handler.
+    function M.OnPacket(packet)
+        if (not M.ok or not _Globals.Initialized or not packet or not packet.data) then return end
+        if (not packet.injected and Ashita.Packets.IsDuplicate(packet)) then return end
+        local handlers = {
+            [ H.Packet.ZONE_START      ] = function() Ashita.Player.Zoning(true) end,
+            [ H.Packet.ZONE_END        ] = function() H.ZoningEnd() end,
+            [ H.Packet.EXAMPLAR_UPDATE ] = function() XP.OnExemplarUpdate(packet.data) end,
+            [ H.Packet.CAPACITY_UPDATE ] = function() XP.OnCapacityUpdate(packet.data) end,
+            [ H.Packet.ALLIANCE_UPDATE ] = function() Ashita.Party.NeedRefresh = true end,
+            [ H.Packet.PARTY_UPDATE    ] = function() Ashita.Party.NeedRefresh = true end,
+            [ H.Packet.XP_UPDATE       ] = function() XP.OnXpGained(packet.data) end,
+            [ H.Packet.PLAYER_UPDATE   ] = function() H.PlayerUpdate() end,
+            [ H.Packet.ACTION          ] = function() H.StartActionPacket(packet) end,
+            [ H.Packet.ACTION_MESSAGE  ] = function() H.ActionMessage(packet) end,
+            [ H.Packet.ITEM_DROPPED    ] = function() Loot.Dropped(packet.data) end,
+            [ H.Packet.ITEM_OBTAINED   ] = function() Loot.Obtained(packet.data) end,
+        }
+        if (handlers[packet.id]) then pcall(handlers[packet.id]) end
+    end
+
+    -- Draws Metrics' single-window view (Parse, Focus, Battle Log, XP, Loot, Report, Settings tabs).
+    function M.Draw()
+        if (not M.ok) then
+            imgui.TextWrapped(M.err or 'Metrics is not available.')
+            return
+        end
+        if (not _Globals.Initialized) then imgui.TextDisabled('Metrics is starting...'); return end
+        if (Ashita.Player.IsZoning()) then imgui.TextDisabled('Zoning...'); return end
+        if (M.popupError) then
+            imgui.TextWrapped('Metrics settings window error (stopped until reload): ' .. M.popupError)
+        end
+        if (M.drawError) then
+            imgui.TextWrapped('Metrics hit an error and was stopped until the addon is reloaded: ' .. M.drawError)
+            return
+        end
+
+        -- Same style Metrics uses for its own windows.
+        imgui.PushStyleVar(ImGuiStyleVar_CellPadding,      { 10, 1 })
+        imgui.PushStyleVar(ImGuiStyleVar_ItemSpacing,      { 0,  5 })
+        imgui.PushStyleVar(ImGuiStyleVar_ItemInnerSpacing, { 5,  0 })
+        pcall(WindowManager.SetThemeElements)
+        local drawOk, drawErr = pcall(function()
+            if (Parse.Config.IsNanoMode() or Parse.Config.IsMiniMode()) then
+                Parse.Content()
+            else
+                Hub.SingleWindow()
+            end
+        end)
+        if (not drawOk) then M.drawError = tostring(drawErr) end
+        pcall(WindowManager.PopThemeElements)
+        imgui.PopStyleVar(3)
+        Throttle.Block()
+    end
+
+    return M
+end)()
+-- ===== end Metrics tab =====
+
+-- ===== addon events =====
+ashita.events.register('load', 'infoexporter_load_cb', function()
+    pcall(info.LoadWindowSettings)
+    LoadInfo()
+    LoadBar()
+    LoadConquest()
+    LoadTallyPos()
+    LoadLogNames()
+    Items.OnLoad()
+    LoadBarFont()
+    barApply = true
+end)
+
+ashita.events.register('command', 'infoexporter_command_cb', function(e)
+    local args = e.command:args()
+    if (#args == 0 or args[1]:sub(1, 1) ~= '/') then return end
+    local cmd = args[1]:sub(2):lower()
+    local arg = args[2] and args[2]:lower() or nil
+
+    -- Also capture when you type /checkparam yourself (not blocked, the game still needs it).
+    if (cmd == 'checkparam') then
+        BeginCapture(false)
+        return
+    end
+
+    -- /ecobastok, /ecosandoria and /ecowindurst all use the 'eco' timer. Plain /eco is not a command.
+    local nation = EcoCommands[cmd]
+    if (nation ~= nil) then
+        cmd = 'eco'
+    elseif (cmd == 'eco') then
+        -- The one exception is "/eco reset", which makes the top Eco Warrior line available again.
+        if (arg == 'reset') then
+            e.blocked = true
+            info.MakeEcoAvailable()
+        end
+        return
+    end
+
+    if (cmd ~= 'info' and cmd ~= 'find' and cmd ~= 'crystal' and cmd ~= 'outpost' and ResetEvents[cmd] == nil) then return end
+    e.blocked = true
+
+    if (cmd == 'find') then
+        -- /find [text] : opens the window on the Items tab (never closes it). Any text after
+        -- /find is put in the Items search box.
+        pcall(info.CollectInfo)
+        pcall(LoadInfo)
+        local nm = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+        if (nm ~= nil and nm ~= '') then infoSelected = nm end
+        if (#args > 1) then Items.SetSearch(table.concat({ unpackFn(args, 2) }, ' ')) end
+        infoVisible[1] = true
+        info.windowHidden = false
+        info.selectItemsTab = true
+        infoFocus = true
+        lastAutoRefresh = os.clock()
+    elseif (cmd == 'outpost') then
+        info.ToggleOutpost({ unpackFn(args, 2) })
+    elseif (cmd == 'crystal') then
+        info.ToggleCrystal({ unpackFn(args, 2) })
+    elseif (ResetEvents[cmd] ~= nil) then
+        if (arg == 'reset') then
+            info.ClearReset(cmd, nation)
+        else
+            info.RecordReset(cmd, arg == 'now', nation)
+        end
+    elseif (arg == 'bar') then
+        info.BarCommand(args[3], args[4], args[5])
+    elseif (arg == 'exp') then
+        info.SetExpBoost(args[3], args[4])
+    elseif (arg == 'gil') then
+        if (args[3] == 'pos' and tonumber(args[4]) and tonumber(args[5])) then
+            -- Moves whichever panel is showing: the full one, or the collapsed one.
+            if (tallyPos.collapsed) then
+                tallyPos.cx, tallyPos.cy = tonumber(args[4]), tonumber(args[5])
+            else
+                tallyPos.x, tallyPos.y = tonumber(args[4]), tonumber(args[5])
+            end
+            SaveTallyPos()
+        else
+            tallyVisible[1] = not tallyVisible[1]
+        end
+    elseif (arg == 'ki') then
+        if (args[3] and args[3]:lower() == 'dump') then
+            info.KeyItemDump()
+        else
+            info.KeyItemDiag()
+        end
+    elseif (arg == 'chariot' or arg == 'charges') then
+        info.PrintChariotExtra()
+    elseif (arg == 'log') then
+        info.LogDiag()
+    elseif (arg == 'dump') then
+        info.DumpCurrencies()
+    elseif (arg == 'find') then
+        info.FindCurrencyValue(args[3])
+    else
+        -- Ignore a second /info arriving within 0.4s (it would just hide the window again).
+        local now = os.clock()
+        if (now - lastInfoCmd > 0.4) then
+            lastInfoCmd = now
+            if (infoVisible[1] and not info.windowHidden) then
+                -- Showing: /info hides it like the Hide button (only the Show button stays).
+                if (not info.showMoved and info.lastHideButtonPos ~= nil) then info.hideButtonPos = info.lastHideButtonPos end
+                info.windowHidden = true
+            else
+                -- Hidden (or not open yet): /info shows the full window and refreshes it.
+                -- pcall so a collection error can never stop the window from showing.
+                pcall(info.CollectInfo)
+                pcall(LoadInfo)
+                local nm = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+                if (nm ~= nil and nm ~= '') then infoSelected = nm end
+                infoVisible[1] = true
+                info.windowHidden = false
+                infoFocus = true
+                lastAutoRefresh = os.clock() -- /info just refreshed, so the 60 second timer starts now
+                if (checkparam_on_info) then
+                    pcall(BeginCapture, true, checkparam_hide_on_info)
+                end
+            end
+        end
+    end
+end)
+
+ashita.events.register('d3d_present', 'infoexporter_metrics_cb', function() info.metrics.Tick() end) -- before the window draws
+ashita.events.register('d3d_present', 'infoexporter_present_cb', DrawInfoWindow)
+ashita.events.register('d3d_present', 'infoexporter_expbuff_cb', CheckDedicationBuff)
+ashita.events.register('d3d_present', 'infoexporter_bar_cb', DrawBar)
+ashita.events.register('d3d_present', 'infoexporter_tally_cb', DrawTallyWindow)
+ashita.events.register('packet_in', 'infoexporter_expboost_cb', OnExpBoostPacket)
+ashita.events.register('packet_in', 'infoexporter_packet_cb', OnCurrencyPacket)
+ashita.events.register('packet_in', 'infoexporter_conquest_cb', OnConquestPacket)
+ashita.events.register('packet_in', 'infoexporter_keyitems_cb', OnKeyItemPacket)
+ashita.events.register('packet_in', 'infoexporter_log_cb', OnLogPacket)
+ashita.events.register('packet_in', 'infoexporter_items_cb', Items.OnPacket)
+ashita.events.register('packet_in', 'infoexporter_metricspkt_cb', function(e) info.metrics.OnPacket(e) end)
+ashita.events.register('d3d_present', 'infoexporter_itemsave_cb', Items.Tick)
+ashita.events.register('unload', 'infoexporter_unload_cb', Items.OnUnload)
+ashita.events.register('text_in', 'infoexporter_checkparam_cb', OnCheckparamText)
+ashita.events.register('text_in', 'infoexporter_fame_cb', OnFameText)

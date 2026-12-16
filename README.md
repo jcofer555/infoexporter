@@ -1,0 +1,128 @@
+# InfoExporter
+
+An Ashita v4 addon for HorizonXI. It keeps a record of every character you log in on and shows it in one **Character Info** window. It also adds a small gil and items panel and an EXP bar at the bottom of the screen.
+
+## Install
+
+1. Put `infoexporter.lua` in `addons\infoexporter\` (the full path is `addons\infoexporter\infoexporter.lua`).
+2. Optional: put `log_names.lua` next to it, or in `config\addons\infoexporter\`. It holds the quest and mission names shown on the Quests and Missions tabs.
+3. In game, type `/addon load infoexporter`.
+
+## The Character Info window
+
+The window starts hidden, with only a small **Show** button on screen. Click **Show** or type `/info` to open it.
+
+Use the **Character** box at the top to pick which saved character to look at. Total gil across all your characters is shown next to it.
+
+| Tab | What it shows |
+|---|---|
+| Status | Job and level, stats from `/checkparam`, and the EXP boost (Dedication) tracker |
+| Jobs | The level of every job |
+| Combat / Magic / Crafting | Skill levels |
+| Rank | Nation rank and fame |
+| Currencies | Every currency that isn't 0, with gil listed last |
+| Resets | Countdowns for Test Your Mite, Pulling the Strings, Pulling the Plug, Eco Warrior (with the nation rotation) and Highwind |
+| Warps | Gate crystals (Teleport spells) and outpost warps |
+| Key Items | Temporary and permanent key items, with a search box |
+| Quests / Missions | Your quest and mission log by area, with a search box |
+| Items | Searches the bags of every saved character, like the Find addon (storage slips included) |
+| Metrics | A full copy of the Metrics parser (see below) |
+
+The current character's data refreshes every 60 seconds while the window is open.
+
+### Show and Hide
+
+- **Hide button (top right of the window):** hides the whole window and leaves a small **Show** button in its place.
+- **The X on the window:** hides it the same way as the Hide button.
+- **The separate button:** reads **Show** while the window is hidden and **Hide** while it's open, so you can toggle the window from either spot.
+- **Shift + drag the separate button** to move it anywhere. Its spot is saved.
+- The window's own position and size are saved too.
+
+## Gil panel
+
+This panel is always on screen and is drawn behind other windows. It shows:
+
+- Gil and Total gil (green at 20,000 or more, red below that)
+- Silent Oil and Prism Powder (green above 7, orange from 3 to 7, red at 2 or fewer)
+- Shihei and Shinobi-Tabi (green above 20, orange from 6 to 20, red at 5 or fewer)
+- Instant Warp and Instant Reraise
+- Chariot Band (3 charges), Emperor Band (5 charges) and Empress Band (10 charges). A ring only shows if you own it, and each one has its own recast countdown.
+- Warp Cudgel, Reraise Earring and Reraise Hairpin uses (added up across every copy you own)
+- A food row for your current main job, always at the bottom:
+  - **BST:** Tuna Sushi, with the Silent Oil colors.
+  - **PLD:** Ikra Gunkan, with the Silent Oil colors.
+  - **WHM and SMN:** Wizard Cookie, with the Shihei colors.
+
+**Controls:**
+
+- **Hide / Show button on the Gil row:** switches between the full panel and a small one that shows only Gil and Total gil.
+- **Shift + drag the panel** to move it. The full panel and the small panel each have their own saved spot, and clicking Hide or Show jumps the panel to that view's spot.
+- The full panel has a faint grey background so its text is easy to read. The small panel uses a lighter, see-through black.
+
+## Bottom bar
+
+The bottom bar shows your job, EXP, EXP/hr and TNL. While an EXP boost buff is on, it also shows how much boost you have left.
+
+- **Drag the bar** to move it.
+- **Drag its lower right corner** to resize it.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/info` | Shows or hides the Character Info window |
+| `/find [text]` | Opens the window on the Items tab and searches for the text you typed |
+| `/info gil` | Shows or hides the gil panel |
+| `/info gil pos <x> <y>` | Moves whichever gil panel view is showing |
+| `/info bar` | Shows or hides the bottom bar |
+| `/info bar width <n>` / `/info bar pos <x> <y>` / `/info bar reset` | Sizes, places or resets the bottom bar |
+| `/info exp <tales\|chariot\|empress\|emperor\|anniversary> <amount left>` | Sets the EXP boost tracker by hand |
+| `/info exp clear` | Clears the EXP boost tracker |
+| `/crystal <holla\|dem\|mea\|altep\|yhoat\|vahzl\|all>` | Marks a gate crystal as owned, or unmarks it |
+| `/outpost <region>` (or `all`) | Marks an outpost warp as owned, or unmarks it. Example: `/outpost ronfaure` |
+| `/testyourmite`, `/pullingthestrings`, `/pullingtheplug`, `/highwind` | Starts that event's reset timer now. Add `reset` to clear it. |
+| `/ecobastok`, `/ecosandoria`, `/ecowindurst` | Records an Eco Warrior run for that nation. `/eco reset` makes the top line available again. |
+| `/info chariot` (or `/info charges`) | Prints the raw data from your rings and charged items, for troubleshooting |
+| `/info ki`, `/info ki dump`, `/info log`, `/info dump`, `/info find <number>` | Troubleshooting commands for key items, the quest and mission log, and currencies |
+
+**Notes:**
+
+- `/find` is handled by this addon. If the Find addon is also loaded, its own `/find` command won't run.
+- `/checkparam` output is saved for the Status tab. Opening the window runs `/checkparam` for you, and those chat lines are hidden.
+
+## Metrics tab
+
+The Metrics tab runs the Metrics addon by Metra inside this window. You get its Parse, Focus, Battle Log, XP, Loot, Report and Settings tabs. Its settings window opens as its own separate window.
+
+**Setup:**
+
+1. Keep the Metrics folder installed. InfoExporter loads the Metrics code from the first of these folders that it finds:
+   1. `addons\infoexporter\metrics\` (a copy of the metrics folder)
+   2. `addons\metrics\` (the normal Metrics install)
+2. Unload the standalone addon with `/addon unload metrics`. Otherwise Metrics runs twice.
+3. Set up your Metrics settings again from the Settings tab. This copy saves its settings under infoexporter's settings folder. Exports still go to `config\Metrics\`.
+
+Metrics commands such as `/met reset` and `/met nano` still work. If the tab shows an error, copy its text so it can be fixed.
+
+## Saved files
+
+These files are saved in `config\addons\infoexporter\`:
+
+| File | Holds |
+|---|---|
+| `char_info.lua` (and `.bak`) | All saved character data |
+| `items\` | Each character's bag contents, for the Items tab |
+| `conquest.lua` | Conquest region owners |
+| `key_items.txt` | Key item dump output |
+| `window_settings.lua` | Character Info window position and size, and the Show button spot |
+| `tally_settings.lua` | Gil panel spots (full and small), and whether it's collapsed |
+| `bar_settings.lua` | Bottom bar position, size and visibility |
+| `log_names.lua` (optional) | Quest and mission names |
+
+Metrics settings are stored in Ashita's per-character settings folders under `config\addons\infoexporter\`.
+
+## Requirements
+
+- Ashita v4 (HorizonXI)
+- Optional: the Find addon's `slips.lua`, to list items on storage slips. Keep the Find addon folder installed, or copy `slips.lua` next to `infoexporter.lua`.
+- Optional: the Metrics addon folder, for the Metrics tab.
