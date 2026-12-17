@@ -3239,6 +3239,132 @@ return { Present = Present, DrawOption = DrawOption }
 end)()
 -- ===== end Aggro warning tint =====
 
+-- ===== Window color themes =====
+-- A Theme dropdown (Status tab) recolors the Character Info window and its Show / Hide button.
+-- The choice is saved as windowSettings.theme. "Default" pushes nothing, so the normal Ashita
+-- look stays. Each theme is built from a few base colors; hover / active shades are derived.
+info.theme = (function()
+    local function mix(c, f, a) -- lighten (f > 0) or darken (f < 0) a color
+        local o = {}
+        for i = 1, 3 do
+            local v = c[i]
+            o[i] = (f >= 0) and (v + (1 - v) * f) or (v * (1 + f))
+        end
+        o[4] = a or c[4] or 1
+        return o
+    end
+    -- name, window background, frame (inputs / tabs), accent (buttons / headers), text
+    local BASE = {
+        { 'Default' },
+        { 'Midnight', { 0.06, 0.06, 0.09, 0.96 }, { 0.14, 0.15, 0.22 }, { 0.30, 0.34, 0.55 }, { 0.90, 0.90, 0.95 } },
+        { 'Crimson',  { 0.10, 0.05, 0.06, 0.96 }, { 0.26, 0.10, 0.12 }, { 0.62, 0.16, 0.20 }, { 0.96, 0.90, 0.90 } },
+        { 'Forest',   { 0.05, 0.09, 0.06, 0.96 }, { 0.12, 0.22, 0.14 }, { 0.22, 0.50, 0.28 }, { 0.90, 0.96, 0.90 } },
+        { 'Amethyst', { 0.08, 0.05, 0.11, 0.96 }, { 0.20, 0.12, 0.28 }, { 0.46, 0.28, 0.66 }, { 0.94, 0.90, 0.98 } },
+        { 'Ocean',    { 0.04, 0.08, 0.11, 0.96 }, { 0.08, 0.20, 0.27 }, { 0.12, 0.46, 0.60 }, { 0.88, 0.95, 0.98 } },
+        { 'Gold',     { 0.10, 0.08, 0.04, 0.96 }, { 0.25, 0.20, 0.09 }, { 0.62, 0.47, 0.14 }, { 0.98, 0.94, 0.84 } },
+        { 'Slate',    { 0.11, 0.11, 0.12, 0.96 }, { 0.22, 0.23, 0.25 }, { 0.40, 0.42, 0.46 }, { 0.92, 0.92, 0.92 } },
+        { 'Light',    { 0.93, 0.93, 0.95, 0.97 }, { 0.82, 0.83, 0.87 }, { 0.55, 0.65, 0.85 }, { 0.08, 0.08, 0.10 } },
+    }
+    local NAMES, COLORS = {}, {}
+    for _, b in ipairs(BASE) do
+        NAMES[#NAMES + 1] = b[1]
+        if (b[2] ~= nil) then
+            local bg, fr, ac, tx = b[2], b[3], b[4], b[5]
+            local light = (bg[1] > 0.5)
+            local up = light and -0.12 or 0.15
+            COLORS[b[1]] = {
+                { 'ImGuiCol_Text', mix(tx, 0, 1) },
+                { 'ImGuiCol_TextDisabled', mix(tx, light and 0.45 or -0.45) },
+                { 'ImGuiCol_WindowBg', bg },
+                { 'ImGuiCol_ChildBg', { 0, 0, 0, 0 } },
+                { 'ImGuiCol_PopupBg', mix(bg, 0, 0.98) },
+                { 'ImGuiCol_Border', mix(ac, -0.3, 0.6) },
+                { 'ImGuiCol_FrameBg', mix(fr, 0, 1) },
+                { 'ImGuiCol_FrameBgHovered', mix(fr, up, 1) },
+                { 'ImGuiCol_FrameBgActive', mix(fr, up * 2, 1) },
+                { 'ImGuiCol_TitleBg', mix(fr, light and 0 or -0.2, 1) },
+                { 'ImGuiCol_TitleBgActive', mix(ac, -0.25, 1) },
+                { 'ImGuiCol_TitleBgCollapsed', mix(fr, 0, 0.7) },
+                { 'ImGuiCol_ScrollbarBg', mix(bg, 0, 0.6) },
+                { 'ImGuiCol_ScrollbarGrab', mix(fr, up, 1) },
+                { 'ImGuiCol_ScrollbarGrabHovered', mix(ac, 0, 1) },
+                { 'ImGuiCol_ScrollbarGrabActive', mix(ac, up, 1) },
+                { 'ImGuiCol_CheckMark', mix(ac, light and -0.3 or 0.45, 1) },
+                { 'ImGuiCol_SliderGrab', mix(ac, 0.1, 1) },
+                { 'ImGuiCol_SliderGrabActive', mix(ac, 0.3, 1) },
+                { 'ImGuiCol_Button', mix(ac, 0, 0.75) },
+                { 'ImGuiCol_ButtonHovered', mix(ac, up, 1) },
+                { 'ImGuiCol_ButtonActive', mix(ac, up * 2, 1) },
+                { 'ImGuiCol_Header', mix(ac, 0, 0.55) },
+                { 'ImGuiCol_HeaderHovered', mix(ac, up, 0.8) },
+                { 'ImGuiCol_HeaderActive', mix(ac, up * 2, 1) },
+                { 'ImGuiCol_Separator', mix(ac, -0.2, 0.6) },
+                { 'ImGuiCol_Tab', mix(fr, 0, 1) },
+                { 'ImGuiCol_TabHovered', mix(ac, up, 1) },
+                { 'ImGuiCol_TabActive', mix(ac, 0, 1) },
+                { 'ImGuiCol_TabSelected', mix(ac, 0, 1) },
+                { 'ImGuiCol_TabUnfocused', mix(fr, 0, 1) },
+                { 'ImGuiCol_TabUnfocusedActive', mix(ac, -0.2, 1) },
+                { 'ImGuiCol_TabDimmed', mix(fr, 0, 1) },
+                { 'ImGuiCol_TabDimmedSelected', mix(ac, -0.2, 1) },
+                { 'ImGuiCol_TableHeaderBg', mix(fr, up, 1) },
+                { 'ImGuiCol_TableBorderStrong', mix(ac, -0.3, 0.8) },
+                { 'ImGuiCol_TableBorderLight', mix(ac, -0.3, 0.4) },
+                { 'ImGuiCol_TableRowBgAlt', light and { 0, 0, 0, 0.05 } or { 1, 1, 1, 0.04 } },
+                { 'ImGuiCol_PlotHistogram', mix(ac, 0.2, 1) },
+                { 'ImGuiCol_TextSelectedBg', mix(ac, 0, 0.45) },
+                { 'ImGuiCol_ResizeGrip', mix(ac, 0, 0.3) },
+                { 'ImGuiCol_ResizeGripHovered', mix(ac, 0, 0.7) },
+                { 'ImGuiCol_ResizeGripActive', mix(ac, up, 0.95) },
+            }
+        end
+    end
+
+    local function Current()
+        local n = info.windowSettings and info.windowSettings.theme
+        return (n ~= nil and COLORS[n] ~= nil) and n or 'Default'
+    end
+
+    -- Push the theme's colors; returns how many were pushed (pass it to Pop). Color names this
+    -- imgui build doesn't have are skipped.
+    local function Push()
+        local list = COLORS[Current()]
+        if (list == nil) then return 0 end
+        local n = 0
+        for _, e in ipairs(list) do
+            local id = _G[e[1]]
+            if (id ~= nil) then
+                imgui.PushStyleColor(id, e[2])
+                n = n + 1
+            end
+        end
+        return n
+    end
+    local function Pop(n)
+        if (n ~= nil and n > 0) then imgui.PopStyleColor(n) end
+    end
+
+    local function DrawOption()
+        local cur = Current()
+        imgui.PushItemWidth(140)
+        if (imgui.BeginCombo('Theme##infotheme', cur)) then
+            for _, n in ipairs(NAMES) do
+                if (imgui.Selectable(n, n == cur)) then
+                    info.windowSettings = info.windowSettings or {}
+                    info.windowSettings.theme = (n ~= 'Default') and n or nil
+                    info.SaveWindowSettings()
+                end
+            end
+            imgui.EndCombo()
+        end
+        imgui.PopItemWidth()
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Colors for this window. Saved for next time.') end
+    end
+
+    return { Push = Push, Pop = Pop, DrawOption = DrawOption, Names = NAMES }
+end)()
+-- ===== end Window color themes =====
+
 -- The Character Info window's spot and size and the Show button's spot are saved to
 -- window_settings.lua so they survive an addon reload. Kept in the `info` table (not new locals)
 -- because the main chunk is close to Lua's 200 local limit.
@@ -3319,6 +3445,7 @@ local function DrawInfoWindow()
         local flags = bit.bor(ImGuiWindowFlags_NoTitleBar, ImGuiWindowFlags_NoResize,
             ImGuiWindowFlags_NoScrollbar, ImGuiWindowFlags_NoCollapse, ImGuiWindowFlags_NoMove,
             ImGuiWindowFlags_AlwaysAutoResize, ImGuiWindowFlags_NoBackground, ImGuiWindowFlags_NoSavedSettings)
+        local themeN = info.theme.Push()
         if (imgui.Begin('Character Info##shown', { true }, flags)) then
             local clicked = imgui.Button((info.windowHidden and 'Show' or 'Hide') .. '##infowindow')
             -- Shift + left click on the Show button picks it up; it follows the mouse until the
@@ -3351,6 +3478,7 @@ local function DrawInfoWindow()
             if (clicked and not shift and info.showDrag == nil) then info.windowHidden = not info.windowHidden end
         end
         imgui.End()
+        info.theme.Pop(themeN)
         imgui.PopStyleVar(1)
         if (info.windowHidden) then return end
     end
@@ -3365,6 +3493,7 @@ local function DrawInfoWindow()
             imgui.SetNextWindowSize({ 480, 420 }, ImGuiCond_FirstUseEver)
         end
     end
+    local themeCount = info.theme.Push()
     if (imgui.Begin('Character Info', infoVisible)) then
         -- Save the window's spot and size once it stops moving (mouse released).
         if (not imgui.IsMouseDown(0)) then
@@ -3409,6 +3538,8 @@ local function DrawInfoWindow()
             imgui.Text('   Total gil: ' .. FormatNumber(totalGil))
             if (imgui.BeginTabBar('infotabs')) then
                 if (imgui.BeginTabItem('Status')) then
+                    info.theme.DrawOption()
+                    imgui.SameLine()
                     info.aggro.DrawOption()
                     DrawStatus(d)
                     imgui.EndTabItem()
@@ -3496,6 +3627,7 @@ local function DrawInfoWindow()
         end
     end
     imgui.End()
+    info.theme.Pop(themeCount)
 
     -- The window's X hides it like the Hide button instead of closing it (/info does the same).
     if (not infoVisible[1]) then

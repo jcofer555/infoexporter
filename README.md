@@ -106,6 +106,12 @@ The Metrics tab runs the Metrics addon by Metra inside this window. You get its 
 
 Metrics commands such as `/met reset` and `/met nano` still work. If the tab shows an error, copy its text so it can be fixed.
 
+## Color themes
+
+The **Theme** dropdown at the top of the Status tab recolors the Character Info window and its
+Show / Hide button. Choices: Default, Midnight, Crimson, Forest, Amethyst, Ocean, Gold, Slate and
+Light. Your pick is saved in `window_settings.lua`.
+
 ## Aggro warning tint
 
 Turn it on with the **Aggro warning tint** checkbox at the top of the Status tab (it's off by default and the setting is saved). While it's on:
