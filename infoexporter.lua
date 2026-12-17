@@ -4881,7 +4881,7 @@ end
 
 local function DrawTallyWindow()
     info.tallycfg.DrawWindow() -- Item options window, when open
-    info.tallyClickRects = {}
+    info.tallyBtnRect, info.tallyGhostRect = nil, nil
     if (not tallyVisible[1] or not IsLoggedIn()) then return end
     RefreshTally()
 
@@ -5082,10 +5082,8 @@ local function DrawTallyWindow()
     end
     tallyPrevDown = down
     local btnHover = (mx ~= nil and mx >= btnX1 and mx <= btnX2 and my >= btnY1 and my <= btnY2)
-    -- Clicks on these spots are kept from reaching the game (see the mouse event below).
-    info.tallyClickRects = { { btnX1, btnY1, btnX2, btnY2 } }
-    if (ghost ~= nil) then table.insert(info.tallyClickRects, ghost) end
-    if (ShiftHeld() or tallyDrag ~= nil) then table.insert(info.tallyClickRects, { px - 6, py - 4, px + w + 6, py - 4 + h }) end
+    -- Clicks on these buttons are handled by the mouse event below (so the game doesn't get them).
+    info.tallyBtnRect, info.tallyGhostRect = { btnX1, btnY1, btnX2, btnY2 }, ghost
 
     local x, y = px, py
     if (tallyDrag ~= nil) then -- follow the mouse this frame too
@@ -5403,18 +5401,35 @@ ashita.events.register('d3d_present', 'infoexporter_present_cb', DrawInfoWindow)
 ashita.events.register('d3d_present', 'infoexporter_expbuff_cb', CheckDedicationBuff)
 ashita.events.register('d3d_present', 'infoexporter_bar_cb', DrawBar)
 ashita.events.register('d3d_present', 'infoexporter_tally_cb', DrawTallyWindow)
--- Left clicks on the Show / Hide buttons (gil panel and main window) and on the gil panel while
--- Shift-dragging are blocked so they don't also click in the game. A press that started on a
--- button also has its release blocked.
+-- Left clicks on the Show / Hide buttons (gil panel and main window) are handled here and
+-- blocked, so they don't also click in the game. (A blocked click never reaches ImGui either, so
+-- the button's action is done here.) With Shift held nothing is blocked, so Shift + drag still
+-- moves the buttons and the panel.
 ashita.events.register('mouse', 'infoexporter_mouse_cb', function(e)
     local msg = e.message
     if (msg ~= 0x201 and msg ~= 0x202 and msg ~= 0x203) then return end -- left down / up / double-click
+    if (msg == 0x202) then
+        if (info.mouseHeld) then e.blocked = true end
+        info.mouseHeld = false
+        return
+    end
+    if (ShiftHeld()) then return end
     local function In(r) return r ~= nil and r[1] ~= nil and e.x >= r[1] and e.x <= r[3] and e.y >= r[2] and e.y <= r[4] end
-    local hit = In(info.showClickRect)
-    for _, r in ipairs(info.tallyClickRects or {}) do if (In(r)) then hit = true end end
-    if (msg == 0x202 and info.mouseHeld) then hit = true end
+    local hit = false
+    if (In(info.showClickRect)) then
+        info.windowHidden = not info.windowHidden
+        hit = true
+    elseif (In(info.tallyBtnRect)) then
+        tallyPos.collapsed = not tallyPos.collapsed
+        SaveTallyPos()
+        hit = true
+    elseif (In(info.tallyGhostRect)) then
+        tallyPos.collapsed = true
+        SaveTallyPos()
+        hit = true
+    end
     if (hit) then e.blocked = true end
-    if (msg == 0x201 or msg == 0x203) then info.mouseHeld = hit elseif (msg == 0x202) then info.mouseHeld = false end
+    info.mouseHeld = hit
 end)
 ashita.events.register('d3d_present', 'infoexporter_aggro_cb', function() info.aggro.Present() end)
 ashita.events.register('packet_in', 'infoexporter_expboost_cb', OnExpBoostPacket)
