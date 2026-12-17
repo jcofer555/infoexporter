@@ -2378,8 +2378,8 @@ info.guides = (function()
                                 if (t ~= nil) then
                                     local lp = g.pages[t]
                                     local label = t .. ((lp and lp.n) and (': ' .. lp.n) or '')
-                                    if (imgui.Selectable(label .. '  >##gl' .. fi .. '_' .. li)) then goTo = t end
-                                    if (imgui.IsItemHovered()) then imgui.SetTooltip('Open this walkthrough') end
+                                    if (DoubleClickRow(label .. '  >', 'gl' .. fi .. '_' .. li)) then goTo = t end
+                                    if (imgui.IsItemHovered()) then imgui.SetTooltip('Double-click to open this walkthrough') end
                                     shown = true
                                 end
                             end
