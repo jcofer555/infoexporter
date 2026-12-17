@@ -90,6 +90,7 @@ The bottom bar shows your job, EXP, EXP/hr and TNL. While an EXP boost buff is o
 | `/info gil` | Shows or hides the gil panel |
 | `/info gil pos <x> <y>` | Moves whichever gil panel view is showing |
 | `/info item options` | Opens the Item options window (which rows the gil panel shows, colors, sizes) |
+| `/info aggro` | Lists monsters within 25 yalms and why each one does or doesn't trigger the aggro tint |
 | `/info bar` | Shows or hides the bottom bar |
 | `/info bar width <n>` / `/info bar pos <x> <y>` / `/info bar reset` | Sizes, places or resets the bottom bar |
 | `/info exp <tales\|chariot\|empress\|emperor\|anniversary> <amount left>` | Sets the EXP boost tracker by hand |

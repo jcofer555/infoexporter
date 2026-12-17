@@ -3681,6 +3681,16 @@ local function Enabled()
     return info.windowSettings ~= nil and info.windowSettings.aggroTint == true
 end
 
+-- Highest entity slot to scan: all 2303 when this Ashita build allows it (some zones use slots
+-- past 1023), else 1023.
+local function MaxIndex(ent)
+    if (A.maxIndex == nil) then
+        local ok = pcall(function() return ent:GetRawEntity(2303) end)
+        A.maxIndex = ok and 2303 or 1023
+    end
+    return A.maxIndex
+end
+
 -- Levels below you where a monster becomes "Too Weak" (no aggro): 7 at level 1, 20 at level 75.
 local function TooWeakGap(lvl)
     return math.floor(7 + (math.max(lvl, 1) - 1) * 13 / 74 + 0.5)
@@ -3688,7 +3698,7 @@ end
 
 -- The wiki row for this monster in this zone (or its first row if the zone isn't listed).
 local function Row(name, zoneName)
-    local rows = A.data[name:lower()]
+    local rows = A.data[(name:lower():gsub("^%s+", ""):gsub("%s+$", ""))]
     if (rows == nil) then return nil end
     for _, r in ipairs(rows) do
         if (r[1] == zoneName) then return r end
@@ -3721,7 +3731,7 @@ local function Scan()
     local resting = (ent:GetStatus(myIndex) == 33)
     local minLvl = resting and 0 or (myLvl - TooWeakGap(myLvl) + 1)
 
-    for i = 1, 1023 do
+    for i = 1, MaxIndex(ent) do
         if (ent:GetRawEntity(i) ~= nil and bit.band(ent:GetSpawnFlags(i), 0x10) ~= 0
             and bit.band(ent:GetRenderFlags0(i), 0x200) ~= 0 and ent:GetHPPercent(i) > 0
             and ent:GetClaimStatus(i) == 0) then
@@ -3769,7 +3779,50 @@ local function DrawOption()
     end
 end
 
-return { Present = Present, DrawOption = DrawOption }
+-- /info aggro : lists the monsters within 25 yalms and why each one does or doesn't tint.
+local function Diag()
+    local function say(msg) print(chat.header('InfoExporter'):append(chat.message(msg))) end
+    if (A.data == nil) then Load() end
+    local n = 0
+    for _ in pairs(A.data) do n = n + 1 end
+    local mem = AshitaCore:GetMemoryManager()
+    local player, ent, party = mem:GetPlayer(), mem:GetEntity(), mem:GetParty()
+    local myLvl = player:GetMainJobLevel()
+    local zoneId = party:GetMemberZone(0)
+    local zoneName = AshitaCore:GetResourceManager():GetString('zones.names', zoneId)
+    local sneak, invis = false, false
+    for _, b in pairs(player:GetBuffs()) do
+        if (b == BUFF_SNEAK) then sneak = true elseif (b == BUFF_INVISIBLE) then invis = true end
+    end
+    local minLvl = myLvl - TooWeakGap(myLvl) + 1
+    say(string.format('Aggro tint %s. Monsters in data: %d. Zone %s = "%s". Level %d (Too Weak below %d). Sneak %s, Invisible %s.',
+        Enabled() and 'ON' or 'OFF', n, tostring(zoneId), tostring(zoneName), myLvl or 0, minLvl, tostring(sneak), tostring(invis)))
+    local shown = 0
+    for i = 1, MaxIndex(ent) do
+        if (ent:GetRawEntity(i) ~= nil and bit.band(ent:GetSpawnFlags(i), 0x10) ~= 0) then
+            local dist = math.sqrt(ent:GetDistance(i))
+            if (dist <= 25 and shown < 15) then
+                shown = shown + 1
+                local name = ent:GetName(i) or ''
+                local r = Row(name, zoneName)
+                local why = {}
+                if (bit.band(ent:GetRenderFlags0(i), 0x200) == 0) then why[#why + 1] = 'not rendered' end
+                if (ent:GetHPPercent(i) <= 0) then why[#why + 1] = 'dead' end
+                if (ent:GetClaimStatus(i) ~= 0) then why[#why + 1] = 'claimed' end
+                if (r == nil) then why[#why + 1] = 'not in aggro list'
+                else
+                    if (r[1] ~= zoneName) then why[#why + 1] = 'zone row not found, using ' .. r[1] end
+                    if (r[3] < minLvl) then why[#why + 1] = 'too weak (max lvl ' .. r[3] .. ')' end
+                end
+                say(string.format('  %s  %.1f yalms  flags=%s  %s', name, dist, r and r[4] or '-',
+                    (#why > 0) and table.concat(why, ', ') or 'counts'))
+            end
+        end
+    end
+    if (shown == 0) then say('  No monsters within 25 yalms.') end
+end
+
+return { Present = Present, DrawOption = DrawOption, Diag = Diag }
 end)()
 -- ===== end Aggro warning tint =====
 
@@ -5364,6 +5417,9 @@ ashita.events.register('command', 'infoexporter_command_cb', function(e)
         info.PrintChariotExtra()
     elseif (arg == 'log') then
         info.LogDiag()
+    elseif (arg == 'aggro') then
+        local ok, err = pcall(info.aggro.Diag)
+        if (not ok) then print(chat.header('InfoExporter'):append(chat.message('aggro check failed: ' .. tostring(err)))) end
     elseif (arg == 'dump') then
         info.DumpCurrencies()
     elseif (arg == 'find') then
