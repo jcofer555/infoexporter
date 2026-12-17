@@ -64,9 +64,9 @@ This panel is always on screen and is drawn behind other windows. It shows:
 - The full panel has a faint grey background so its text is easy to read. The small panel uses a lighter, see-through black.
 
 
-### Gil panel options
+### Item options
 
-Click **Gil panel options** above the tabs (or type `/info gil options`) to choose what shows under Gil and Total gil:
+Click **Item options** above the tabs (or type `/info item options`) to choose what shows under Gil and Total gil:
 
 - turn each item row on or off, and hide it when you have none;
 - pick the main jobs it shows for (none picked = every job), and the sub jobs that can actually use it (Shihei and Shinobi-Tabi: NIN). Those sub jobs count only with **Also show rows my sub job can use** on;
@@ -89,6 +89,7 @@ The bottom bar shows your job, EXP, EXP/hr and TNL. While an EXP boost buff is o
 | `/find [text]` | Opens the window on the Items tab and searches for the text you typed |
 | `/info gil` | Shows or hides the gil panel |
 | `/info gil pos <x> <y>` | Moves whichever gil panel view is showing |
+| `/info item options` | Opens the Item options window (which rows the gil panel shows, colors, sizes) |
 | `/info bar` | Shows or hides the bottom bar |
 | `/info bar width <n>` / `/info bar pos <x> <y>` / `/info bar reset` | Sizes, places or resets the bottom bar |
 | `/info exp <tales\|chariot\|empress\|emperor\|anniversary> <amount left>` | Sets the EXP boost tracker by hand |

@@ -4015,7 +4015,7 @@ local function DrawInfoWindow()
             imgui.Text('   Total gil: ' .. FormatNumber(totalGil))
             info.theme.DrawOption()
             imgui.SameLine()
-            if (imgui.Button('Gil panel options')) then info.tallycfg.Toggle() end
+            if (imgui.Button('Item options')) then info.tallycfg.Toggle() end
             if (imgui.IsItemHovered()) then imgui.SetTooltip('Pick the item rows under Gil, their jobs, colors and text size') end
             info.aggro.DrawOption()
             info.DrawJobHeader(d)
@@ -4125,7 +4125,7 @@ local function DrawInfoWindow()
         else
             info.theme.DrawOption()
             imgui.SameLine()
-            if (imgui.Button('Gil panel options')) then info.tallycfg.Toggle() end
+            if (imgui.Button('Item options')) then info.tallycfg.Toggle() end
             if (imgui.IsItemHovered()) then imgui.SetTooltip('Pick the item rows under Gil, their jobs, colors and text size') end
             info.aggro.DrawOption()
             imgui.Text('No data saved yet.')
@@ -4350,7 +4350,7 @@ local RINGS = {
     { key = 'emperor', id = 15763, name = 'emperor band', label = 'Emperor Band', max = 5 },
     { key = 'empress', id = 15762, name = 'empress band', label = 'Empress Band', max = 10 },
 }
--- Job food rows (Tuna Sushi, Wizard Cookie, ...) are set up in info.tallycfg (Gil panel options).
+-- Job food rows (Tuna Sushi, Wizard Cookie, ...) are set up in info.tallycfg (Item options).
 -- Charged items that are added up across every copy you own. `max` is the charges one fresh item
 -- holds, so 2 cudgels with 30 charges each show 60/60. Items are matched by their in-game name,
 -- so no item ID is needed. Warp Cudgel holds 30 charges and Reraise Earring holds 10.
@@ -4431,7 +4431,7 @@ local function RefreshTally()
     local counts = { silentoil = 0, prismpowder = 0, instantwarp = 0, instantreraise = 0, shihei = 0, shinobitabi = 0 }
     local rings = {}
     for _, r in ipairs(RINGS) do rings[r.key] = { count = 0, charges = nil, raw = nil, coolAt = nil, readyCount = 0 } end
-    -- Items counted by name (job food and items added in Gil panel options).
+    -- Items counted by name (job food and items added in Item options).
     local nameList = info.tallycfg.Names()
     local nameSet = {}
     for _, n in ipairs(nameList) do nameSet[n] = true end
@@ -4523,10 +4523,10 @@ function info.PrintChariotExtra()
     end
 end
 
--- ===== Gil panel options =====
+-- ===== Item options =====
 -- Which item rows the gil panel shows, for which jobs, the counts where their text changes color,
--- the colors, and the text size. Saved to tally_items.lua. Opened with the "Gil panel options"
--- button above the tabs or /info gil options. Gil and Total gil always show.
+-- the colors, and the text size. Saved to tally_items.lua. Opened with the "Item options"
+-- button above the tabs or /info item options. Gil and Total gil always show.
 info.tallycfg = (function()
     local RED, ORANGE, GREEN = { 1.0, 0.3, 0.3, 1 }, { 1.0, 0.65, 0.1, 1 }, { 0.4, 1.0, 0.4, 1 }
     -- scheme: default color steps. red below t1, orange below t2, green from t2 up.
@@ -4719,7 +4719,7 @@ info.tallycfg = (function()
         Load()
         imgui.SetNextWindowSize({ 560, 560 }, ImGuiCond_FirstUseEver)
         local open = { true }
-        if (imgui.Begin('Gil panel options##tallycfg', open)) then
+        if (imgui.Begin('Item options##tallycfg', open)) then
             local ok, err = pcall(function()
                 local v = { S.includeSub == true }
                 if (imgui.Checkbox('Also show rows my sub job can use', v)) then S.includeSub = v[1]; Save() end
@@ -4771,7 +4771,7 @@ info.tallycfg = (function()
     return { Defs = Defs, Get = Get, ForJobs = ForJobs, Color = Color, Scale = Scale, Names = Names,
         Open = Open, DrawWindow = DrawWindow, Settings = Load, Toggle = function() W.open = not W.open end }
 end)()
--- ===== end Gil panel options =====
+-- ===== end Item options =====
 
 -- Drawn on ImGui's background draw list, which renders behind every ImGui window, so other
 -- addons' windows and icons (e.g. XIUI buff icons) always appear on top of it. It is not
@@ -4814,7 +4814,7 @@ local function ShiftHeld()
 end
 
 local function DrawTallyWindow()
-    info.tallycfg.DrawWindow() -- Gil panel options window, when open
+    info.tallycfg.DrawWindow() -- Item options window, when open
     if (not tallyVisible[1] or not IsLoggedIn()) then return end
     RefreshTally()
 
@@ -4859,7 +4859,7 @@ local function DrawTallyWindow()
         end
     end
 
-    -- Item rows, as set in Gil panel options (/info gil options): which rows, for which jobs
+    -- Item rows, as set in Item options (/info item options): which rows, for which jobs
     -- (main job, plus the sub job if that option is on), color steps, colors and text size.
     local mainId, subId = 0, 0
     pcall(function()
@@ -4938,7 +4938,7 @@ local function DrawTallyWindow()
 
     -- Width of the collapsed panel (Gil, Total gil and its button), worked out before collapsing.
     local smallBtnW = math.max(TextWidth('Hide'), TextWidth('Show')) + 8
-    -- Each row can have its own text size (l[6], 1 = normal), set in Gil panel options.
+    -- Each row can have its own text size (l[6], 1 = normal), set in Item options.
     local baseLineH = imgui.GetTextLineHeightWithSpacing()
     local function LW(l) return TextWidth(l[1]) * (l[6] or 1) end
     local function LH(l) return baseLineH * (l[6] or 1) end
@@ -5269,6 +5269,8 @@ ashita.events.register('command', 'infoexporter_command_cb', function(e)
         info.BarCommand(args[3], args[4], args[5])
     elseif (arg == 'exp') then
         info.SetExpBoost(args[3], args[4])
+    elseif ((arg == 'item' or arg == 'items') and ((args[3] or ''):lower():find('^option') ~= nil)) then
+        info.tallycfg.Toggle() -- /info item options
     elseif (arg == 'gil') then
         if (args[3] == 'options' or args[3] == 'config') then
             info.tallycfg.Toggle()
