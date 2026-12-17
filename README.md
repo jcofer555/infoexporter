@@ -57,6 +57,7 @@ This panel is always on screen and is drawn behind other windows. It shows:
 
 - **Hide / Show button on the Gil row:** switches between the full panel and a small one that shows only Gil and Total gil.
 - **Shift + drag the panel** to move it. The full panel and the small panel each have their own saved spot, and clicking Hide or Show jumps the panel to that view's spot.
+- **Hide button at the small panel's spot:** while the full panel is open, the small panel's button stays where it was and reads **Hide**. You can collapse the panel from there or from the full panel's own Hide. Shift + drag that button to move the small panel's spot.
 - The full panel has a faint grey background so its text is easy to read. The small panel uses a lighter, see-through black.
 
 ## Bottom bar

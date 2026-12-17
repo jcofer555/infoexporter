@@ -356,6 +356,7 @@ local function BeginCapture(sendCommand, hideLines)
     captureLines = {}
     captureHide = (hideLines == true)
     captureUntil = os.clock() + 2
+    info.captureSent = (sendCommand == true) -- true when this addon sent the /checkparam itself
     info.FinishCheckparam:once(2.2)
     if (sendCommand) then
         AshitaCore:GetChatManager():QueueCommand(-1, '/checkparam <me>')
@@ -368,6 +369,20 @@ local function OnCheckparamText(e)
     local line = CleanLine(tostring(e.message or ''))
     line = line:gsub('%.$', '') -- the game ends these lines with a period
 
+    -- The game refuses /checkparam while one of its menus is open. When this addon sent the
+    -- command, hide that refusal and quietly try again in 10 seconds (up to 6 times in a row).
+    if (info.captureSent and line:lower():find('close the currently open window', 1, true)) then
+        e.blocked = true
+        captureUntil = 0
+        info.checkparamRetries = (info.checkparamRetries or 0) + 1
+        if (info.checkparamRetries <= 6) then
+            (function() pcall(BeginCapture, true, true) end):once(10)
+        else
+            info.checkparamRetries = 0
+        end
+        return
+    end
+
     -- /checkparam prints lines like "Primary Accuracy: 96 / Primary Attack: 120."
     -- Split on "/" and keep only "Label: number" pieces, so battle messages etc. are ignored.
     local matchedAny = false
@@ -378,6 +393,7 @@ local function OnCheckparamText(e)
         if (label ~= nil) then label = label:gsub('%s+$', ''):lower() end
         if (seg:match('^[%a%s\']+:%s*%-?%d')) then
             matchedAny = true
+            info.checkparamRetries = 0 -- it went through
             if (not CheckparamSkip[label] and #captureLines < 30) then
                 captureLines[#captureLines + 1] = seg
             end
@@ -2964,14 +2980,20 @@ local RINGS = {
     { key = 'emperor', id = 15763, name = 'emperor band', label = 'Emperor Band', max = 5 },
     { key = 'empress', id = 15762, name = 'empress band', label = 'Empress Band', max = 10 },
 }
--- Job food: a bottom row for the current main job's food, counted by item name. `colors` is
--- 'stock' (Silent Oil / Prism Powder breakpoints) or 'tool' (Shihei / Shinobi-Tabi breakpoints).
--- Job ids: 3 = WHM, 7 = PLD, 9 = BST, 15 = SMN.
+-- Job food: bottom rows for the current main job's food, counted by item name. `colors` is
+-- 'stock' (Silent Oil / Prism Powder breakpoints, for items that stack to 12) or 'tool'
+-- (Shihei / Shinobi-Tabi breakpoints, for items that stack to 99).
+-- Job ids: 3 = WHM, 7 = PLD, 9 = BST, 13 = NIN, 15 = SMN.
 local JOB_FOOD = {
-    [9]  = { name = 'tuna sushi',    label = 'Tuna Sushi',    colors = 'stock' },
-    [7]  = { name = 'ikra gunkan',   label = 'Ikra Gunkan',   colors = 'stock' },
-    [3]  = { name = 'wizard cookie', label = 'Wizard Cookie', colors = 'tool' },
-    [15] = { name = 'wizard cookie', label = 'Wizard Cookie', colors = 'tool' },
+    [9]  = { { name = 'tuna sushi',    label = 'Tuna Sushi',    colors = 'stock' } },
+    [7]  = { { name = 'ikra gunkan',   label = 'Ikra Gunkan',   colors = 'stock' } },
+    [3]  = { { name = 'wizard cookie', label = 'Wizard Cookie', colors = 'tool' } },
+    [15] = { { name = 'wizard cookie', label = 'Wizard Cookie', colors = 'tool' } },
+    [13] = {
+        { name = 'meat jerky',     label = 'Meat Jerky',     colors = 'stock' }, -- stacks to 12
+        { name = 'selbina milk',   label = 'Selbina Milk',   colors = 'stock' }, -- stacks to 12
+        { name = 'garlic cracker', label = 'Garlic Cracker', colors = 'tool' },  -- stacks to 99
+    },
 }
 -- Charged items that are added up across every copy you own. `max` is the charges one fresh item
 -- holds, so 2 cudgels with 30 charges each show 60/60. Items are matched by their in-game name,
@@ -3056,7 +3078,7 @@ local function RefreshTally()
     local jobId = 0
     pcall(function() jobId = AshitaCore:GetMemoryManager():GetPlayer():GetMainJob() or 0 end)
     local food = JOB_FOOD[jobId]
-    local foodCount = 0
+    local foodCount = {}
     local charged = {}
     for key in pairs(CHARGE_ITEMS) do charged[key] = { count = 0, left = 0, bad = false, raw = nil, coolAt = nil, readyCount = 0 } end
     pcall(function()
@@ -3071,7 +3093,11 @@ local function RefreshTally()
                             if (it.Id == id) then counts[key] = counts[key] + (it.Count or 0) end
                         end
                         local lname = ItemNameLower(it.Id)
-                        if (food ~= nil and lname == food.name) then foodCount = foodCount + (it.Count or 0) end
+                        if (food ~= nil) then
+                            for _, f in ipairs(food) do
+                                if (lname == f.name) then foodCount[f.name] = (foodCount[f.name] or 0) + (it.Count or 0) end
+                            end
+                        end
                         for _, r in ipairs(RINGS) do
                             if (it.Id == r.id or lname == r.name) then
                                 local rr = rings[r.key]
@@ -3268,9 +3294,11 @@ local function DrawTallyWindow()
     end
     -- Job food for the current main job, always the bottom row (rank 4 in the sort below).
     if (tally.food ~= nil) then
-        local n = tally.foodCount or 0
-        local col = (tally.food.colors == 'tool') and ToolColor(n) or StockColor(n)
-        lines[#lines + 1] = { tally.food.label .. ': ' .. n, col, nil, 0, 4 }
+        for _, f in ipairs(tally.food) do
+            local n = (tally.foodCount or {})[f.name] or 0
+            local col = (f.colors == 'tool') and ToolColor(n) or StockColor(n)
+            lines[#lines + 1] = { f.label .. ': ' .. n, col, nil, 0, 4 }
+        end
     end
     for key, ci in pairs(CHARGE_ITEMS) do
         local c = tally.charged[key]
@@ -3295,6 +3323,10 @@ local function DrawTallyWindow()
         if (ba ~= bb) then return ba < bb end
         return (a[4] or 0) < (b[4] or 0)
     end)
+
+    -- Width of the collapsed panel (Gil, Total gil and its button), worked out before collapsing.
+    local smallBtnW = math.max(TextWidth('Hide'), TextWidth('Show')) + 8
+    local smallW = math.max(TextWidth(lines[1][1]), TextWidth(lines[2][1]), TextWidth(lines[1][1]) + 10 + smallBtnW)
 
     -- Collapsed with the Hide button on the Gil row: only Gil and Total gil are shown.
     if (tallyPos.collapsed) then
@@ -3322,13 +3354,23 @@ local function DrawTallyWindow()
     local SEP_GAP = tallyPos.collapsed and 0 or 8 -- extra space under the two gil rows, where the faint separator line sits
     local h = #lines * lineH + 6 + SEP_GAP
 
+    -- While the full panel is showing, the collapsed panel's button stays where it was and reads
+    -- Hide, so the panel can be collapsed from there too. Only when the collapsed panel has its
+    -- own spot (otherwise it would sit on top of the full panel).
+    local ghost = nil
+    if (not tallyPos.collapsed and tallyPos.cx ~= nil and (tallyPos.cx ~= tallyPos.x or tallyPos.cy ~= tallyPos.y)) then
+        local gx1, gy1 = tallyPos.cx + smallW - btnW, tallyPos.cy - 1
+        ghost = { gx1, gy1, gx1 + btnW, gy1 + lineH - 2 }
+    end
+
     -- Shift + left click on the panel picks it up; it follows the mouse until the button is released.
     local mx, my = MousePos()
     local down = imgui.IsMouseDown(0)
     local onBtn = (mx ~= nil and mx >= btnX1 and mx <= btnX2 and my >= btnY1 and my <= btnY2)
+    local onGhost = (ghost ~= nil and mx ~= nil and mx >= ghost[1] and mx <= ghost[3] and my >= ghost[2] and my <= ghost[4])
     if (tallyDrag ~= nil) then
         if (down and mx ~= nil) then
-            if (tallyPos.collapsed) then
+            if (tallyPos.collapsed or tallyDrag.small) then
                 tallyPos.cx, tallyPos.cy = mx - tallyDrag.dx, my - tallyDrag.dy
             else
                 tallyPos.x, tallyPos.y = mx - tallyDrag.dx, my - tallyDrag.dy
@@ -3337,6 +3379,12 @@ local function DrawTallyWindow()
             tallyDrag = nil
             SaveTallyPos()
         end
+    elseif (down and not tallyPrevDown and onGhost and ShiftHeld()) then
+        -- Shift + drag on the separate Hide button moves the collapsed panel's spot.
+        tallyDrag = { dx = mx - tallyPos.cx, dy = my - tallyPos.cy, small = true }
+    elseif (down and not tallyPrevDown and onGhost) then
+        tallyPos.collapsed = true
+        SaveTallyPos()
     elseif (down and not tallyPrevDown and mx ~= nil and ShiftHeld()
         and mx >= px - 6 and mx <= px + w + 6
         and my >= py - 4 and my <= py - 4 + h) then
@@ -3368,6 +3416,15 @@ local function DrawTallyWindow()
     dl:AddText({ btnX1 + (btnW - TextWidth(btnLabel)) / 2, btnY1 + 1 }, imgui.GetColorU32({ 1, 1, 1, 1 }), btnLabel)
     for i, l in ipairs(lines) do
         dl:AddText({ x, y + (i - 1) * lineH + (i > 2 and SEP_GAP or 0) }, imgui.GetColorU32(l[2]), l[1])
+    end
+
+    -- The separate Hide button at the collapsed panel's spot (recomputed in case it was just dragged).
+    if (ghost ~= nil and not tallyPos.collapsed) then
+        local gx1, gy1 = tallyPos.cx + smallW - btnW, tallyPos.cy - 1
+        local gHover = (mx ~= nil and mx >= gx1 and mx <= gx1 + btnW and my >= gy1 and my <= gy1 + lineH - 2)
+        dl:AddRectFilled({ gx1, gy1 }, { gx1 + btnW, gy1 + lineH - 2 },
+            imgui.GetColorU32(gHover and { 0.35, 0.45, 0.65, 0.9 } or { 0.25, 0.3, 0.45, 0.8 }), 3)
+        dl:AddText({ gx1 + (btnW - TextWidth('Hide')) / 2, gy1 + 1 }, imgui.GetColorU32({ 1, 1, 1, 1 }), 'Hide')
     end
 end
 -- ===== end gil / items window =====
