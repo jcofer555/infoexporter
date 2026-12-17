@@ -12,7 +12,7 @@ An Ashita v4 addon for HorizonXI. It keeps a record of every character you log i
 
 The window starts hidden, with only a small **Show** button on screen. Click **Show** or type `/info` to open it.
 
-Use the **Character** box at the top to pick which saved character to look at. Total gil across all your characters is shown next to it. Under that, on every tab, are the Theme dropdown, the Aggro warning tint checkbox, and your job, level, EXP, TNL and EXP boost.
+Use the **Character** box at the top to pick which saved character to look at. Total gil across all your characters is shown next to it. In the Jobs, Combat, Magic, Crafting and Warps tabs you can click a column header to sort by it (click again to reverse). Under that, on every tab, are the Theme dropdown, the Aggro warning tint checkbox, and your job, level, EXP, TNL and EXP boost.
 
 | Tab | What it shows |
 |---|---|

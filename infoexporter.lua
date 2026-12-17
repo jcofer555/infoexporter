@@ -904,17 +904,73 @@ function info.DrawSkillsJob(d)
     end
 end
 
+-- ===== Sortable table headers =====
+-- A header row whose labels can be clicked: the first click sorts that column ascending, the
+-- next descending, and so on. Drawn by hand (Selectables in a header row) so it works on any
+-- imgui build. State per table id lives in info.sorts until the addon is reloaded.
+info.sorts = {}
+function info.SortHeader(id, labels)
+    local st = info.sorts[id]
+    if (st == nil) then st = {}; info.sorts[id] = st end
+    imgui.TableNextRow(ImGuiTableRowFlags_Headers or 1)
+    for i, label in ipairs(labels) do
+        imgui.TableSetColumnIndex(i - 1)
+        local mark = (st.col == i) and (st.asc and ' ^' or ' v') or ''
+        if (imgui.Selectable(label .. mark .. '##' .. id .. '_h' .. i)) then
+            if (st.col == i) then st.asc = not st.asc else st.col, st.asc = i, true end
+        end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Click to sort by ' .. label .. ' (again to reverse)') end
+    end
+    return st
+end
+-- Sorts rows in place by st.col using keys[col](row). Numbers come before text, missing values
+-- last; ties keep the original order. With no column picked the order is left alone.
+function info.SortRows(rows, st, keys)
+    local f = st and st.col and keys[st.col]
+    if (f == nil) then return rows end
+    local function rank(v)
+        if (type(v) == 'number') then return 0 end
+        if (v == nil) then return 2 end
+        return 1
+    end
+    local k = {}
+    for i, r in ipairs(rows) do
+        local v = f(r)
+        if (type(v) == 'string') then v = v:lower() end
+        if (type(v) == 'boolean') then v = v and 1 or 0 end
+        k[r] = { v, i }
+    end
+    table.sort(rows, function(a, b)
+        local x, y = k[a], k[b]
+        local rx, ry = rank(x[1]), rank(y[1])
+        if (rx ~= ry) then return rx < ry end
+        if (rx == 2 or x[1] == y[1]) then return x[2] < y[2] end
+        if (st.asc) then return x[1] < y[1] end
+        return x[1] > y[1]
+    end)
+    return rows
+end
+-- ===== end Sortable table headers =====
+
 local function DrawSkillTable(id, names, data, isCraft)
     if (imgui.BeginTable(id, isCraft and 4 or 3, ImGuiTableFlags_RowBg)) then
-        imgui.TableSetupColumn('Skill')
-        imgui.TableSetupColumn('Level')
-        if (isCraft) then imgui.TableSetupColumn('Rank') end
-        imgui.TableSetupColumn('Maxed')
-        imgui.TableHeadersRow()
+        local labels = isCraft and { 'Skill', 'Level', 'Rank', 'Maxed' } or { 'Skill', 'Level', 'Maxed' }
+        for _, l in ipairs(labels) do imgui.TableSetupColumn(l) end
+        local st = info.SortHeader(id, labels)
 
-        -- Skills in alphabetical order.
+        -- Alphabetical by default; a clicked header sorts by that column.
         local order = SortedKeys(names)
         table.sort(order, function(x, y) return names[x] < names[y] end)
+        local capIdx = isCraft and 3 or 2
+        local function cell(sid, i) local e = data and data[sid]; return e and e[i] end
+        local keys = {
+            function(sid) return names[sid] end,
+            function(sid) return cell(sid, 1) end,
+        }
+        if (isCraft) then keys[3] = function(sid) return cell(sid, 2) end end
+        keys[#keys + 1] = function(sid) local v = cell(sid, capIdx); if (v == nil) then return nil end return (v ~= 0) and 1 or 0 end
+        info.SortRows(order, st, keys)
+
         for _, sid in ipairs(order) do
             local e = data and data[sid]
             imgui.TableNextRow()
@@ -928,10 +984,10 @@ local function DrawSkillTable(id, names, data, isCraft)
             end
 
             -- Capped flag is the last saved value: index 2 for combat/magic, 3 for crafts.
-            imgui.TableSetColumnIndex(isCraft and 3 or 2)
+            imgui.TableSetColumnIndex(capIdx)
             if (e == nil) then
                 imgui.Text('-')
-            elseif ((e[isCraft and 3 or 2] or 0) ~= 0) then
+            elseif ((e[capIdx] or 0) ~= 0) then
                 imgui.TextColored({ 0.4, 1.0, 0.4, 1.0 }, 'Yes')
             else
                 imgui.Text('No')
@@ -1355,8 +1411,15 @@ local function DrawWarps(d)
         imgui.TableSetupColumn('Name')
         imgui.TableSetupColumn('Level')
         imgui.TableSetupColumn('Available')
-        imgui.TableHeadersRow()
-        for _, c in ipairs(GateCrystals) do
+        local st = info.SortHeader('warps', { 'Name', 'Level', 'Available' })
+        local list = {}
+        for i, c in ipairs(GateCrystals) do list[i] = c end
+        info.SortRows(list, st, {
+            function(c) return c.label end,
+            function(c) return c.level end,
+            function(c) return warps[c.key] == true end,
+        })
+        for _, c in ipairs(list) do
             imgui.TableNextRow()
             imgui.TableSetColumnIndex(0)
             -- A Selectable that spans every column makes the whole row hoverable for the tooltip.
@@ -1378,8 +1441,17 @@ local function DrawWarps(d)
         imgui.TableSetupColumn('Control')
         imgui.TableSetupColumn('Level')
         imgui.TableSetupColumn('Available')
-        imgui.TableHeadersRow()
-        for _, o in ipairs(OutpostRegions) do
+        local st = info.SortHeader('outposts', { 'Region', 'Zone', 'Control', 'Level', 'Available' })
+        local list = {}
+        for i, o in ipairs(OutpostRegions) do list[i] = o end
+        info.SortRows(list, st, {
+            function(o) return o.region end,
+            function(o) return o.zone end,
+            function(o) local w = conquest.owners[o.key]; return w and (ControlNames[w] or tostring(w)) end,
+            function(o) return tonumber(tostring(o.level or ''):match('%d+')) end,
+            function(o) return outposts[o.key] == true end,
+        })
+        for _, o in ipairs(list) do
             imgui.TableNextRow()
             imgui.TableSetColumnIndex(0)
             if (o.tip) then
@@ -3581,9 +3653,16 @@ local function DrawInfoWindow()
                 end
                 if (imgui.BeginTabItem('Jobs')) then
                     if (imgui.BeginTable('jobs', 2, ImGuiTableFlags_RowBg)) then
-                        -- Jobs in alphabetical order (BLM, BLU, BRD, ...).
+                        imgui.TableSetupColumn('Job')
+                        imgui.TableSetupColumn('Level')
+                        local st = info.SortHeader('jobs', { 'Job', 'Level' })
+                        -- Jobs in alphabetical order (BLM, BLU, BRD, ...) unless a header was clicked.
                         local jobOrder = SortedKeys(JobNames)
                         table.sort(jobOrder, function(x, y) return JobNames[x] < JobNames[y] end)
+                        info.SortRows(jobOrder, st, {
+                            function(id) return JobNames[id] end,
+                            function(id) return d.jobs[id] or 0 end,
+                        })
                         for _, id in ipairs(jobOrder) do
                             imgui.TableNextRow()
                             imgui.TableSetColumnIndex(0); imgui.Text(JobNames[id])
