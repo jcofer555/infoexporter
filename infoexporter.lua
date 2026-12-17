@@ -894,7 +894,7 @@ function info.DrawSkillsJob(d)
         imgui.TextDisabled('Job these were captured on: unknown (run /info to record it)')
         return
     end
-    imgui.Text('Captured on: ' .. info.JobText(j.main, j.mainlvl, j.sub, j.sublvl))
+    imgui.Text('Captured on: ' .. info.JobText(j.main, j.mainlvl, (info.SubUnlocked(d) ~= false) and j.sub or 0, j.sublvl))
     if (j.time ~= nil) then
         imgui.SameLine()
         imgui.TextDisabled('  ' .. os.date('%Y-%m-%d %H:%M', j.time))
@@ -1203,10 +1203,13 @@ end
 -- ===== end EXP boost tracker =====
 
 -- "WAR 30 / NIN 15" from saved job ids and levels.
--- True if a sub job is set (the game reports job 0 / level 0 when there is none).
+-- True if the character has a sub job: one of the sub job quests is completed (see
+-- info.SubUnlocked) and the game reports one set (job 0 / level 0 means none).
 function info.HasSubJob(player)
     local ok, has = pcall(function()
-        return player:GetSubJob() > 0 and player:GetSubJobLevel() > 0
+        if (player:GetSubJob() <= 0 or player:GetSubJobLevel() <= 0) then return false end
+        local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+        return info.SubUnlocked(name and infoData[name]) ~= false
     end)
     return ok and has == true
 end
@@ -1226,7 +1229,8 @@ function info.DrawJobHeader(d)
         imgui.TextDisabled('No data yet. Run /info on this character.')
         return
     end
-    imgui.Text(info.JobText(s.mainjob, s.mainlvl, s.subjob, s.sublvl))
+    local subOk = info.SubUnlocked(d) ~= false
+    imgui.Text(info.JobText(s.mainjob, s.mainlvl, subOk and s.subjob or 0, s.sublvl))
     if ((s.expmax or 0) > 0) then
         imgui.SameLine()
         imgui.Text('   EXP ' .. tostring(s.exp or 0) .. '/' .. tostring(s.expmax) .. '  TNL ' .. tostring(s.expmax - (s.exp or 0)))
@@ -1989,6 +1993,18 @@ function info.LogDiag()
     for _, t in ipairs(SortedKeys(raw)) do
         say(string.format('type 0x%04X: %d bits set', t, #LogBits(raw[t], 0)))
     end
+end
+
+-- Sub job unlock: completing either sub job quest ("The Old Lady" = Other Areas quest 10, "Elder
+-- Memories" = Other Areas quest 24) unlocks it. Returns true / false from the saved quest log, or
+-- nil when the log hasn't been received yet (then the game's own report is used).
+function info.SubUnlocked(d)
+    local hex = d and d.logFlags and d.logFlags[0xB0] -- Other Areas, completed
+    if (hex == nil) then return nil end
+    for _, id in ipairs(LogBits(hex, 0)) do
+        if (id == 10 or id == 24) then return true end
+    end
+    return false
 end
 
 local LogFilter = { quests = { status = 1, area = 1 }, missions = { status = 1, area = 1 } }
