@@ -2860,7 +2860,7 @@ end)()
 -- Lists EXP camps from the HorizonXI wiki (https://horizonffxi.wiki/EXP_Camps). The data lives in
 -- exp_camps.lua next to this file (loaded on first use). Kept in the `info` table, not a new local.
 info.expcamps = (function()
-local C = { data = nil, err = nil, section = 0, search = { '' }, myLevel = { false } }
+local C = { data = nil, err = nil, section = 0, zone = nil, zones = nil, search = { '' }, myLevel = { false } }
 
 local function Load()
     local paths = {}
@@ -2886,7 +2886,23 @@ local function LevelRange(s)
     return nil
 end
 
+-- Sorted list of every zone in the data, for the Zone dropdown.
+local function Zones()
+    if (C.zones) then return C.zones end
+    local seen, list = {}, {}
+    for _, s in ipairs(C.data or {}) do
+        for _, row in ipairs(s.rows or {}) do
+            local z = tostring(row.zone or '')
+            if (z ~= '' and not seen[z]) then seen[z] = true; list[#list + 1] = z end
+        end
+    end
+    table.sort(list, function(a, b) return a:lower() < b:lower() end)
+    C.zones = list
+    return list
+end
+
 local function Matches(row, q, lvl)
+    if (C.zone and row.zone ~= C.zone) then return false end
     if (lvl) then
         local lo, hi = LevelRange(row.level)
         if (lo == nil or lvl < lo or lvl > hi) then return false end
@@ -2913,8 +2929,17 @@ local function Draw()
         imgui.EndCombo()
     end
     imgui.SameLine()
+    imgui.SetNextItemWidth(260)
+    if (imgui.BeginCombo('Zone##camps', C.zone or 'All zones')) then
+        if (imgui.Selectable('All zones##campszall', C.zone == nil)) then C.zone = nil end
+        for i, z in ipairs(Zones()) do
+            if (imgui.Selectable(z .. '##campz' .. i, C.zone == z)) then C.zone = z end
+        end
+        imgui.EndCombo()
+    end
     imgui.SetNextItemWidth(200)
     imgui.InputText('Search##camps', C.search, 64)
+    imgui.SameLine()
 
     local player = AshitaCore:GetMemoryManager():GetPlayer()
     local mainId = player:GetMainJob()
