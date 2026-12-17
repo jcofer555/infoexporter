@@ -116,7 +116,7 @@ The LFP (looking for party) tab helps you advertise for a party:
 3. Tick where to send it: Say, Party, Linkshell, Linkshell2, Shout, Yell or Tell. For Tell, type the player's name.
 4. Click **Send**. Each click sends the message once to each ticked channel. Nothing repeats or sends on a timer, so it stays within HorizonXI's rules against automation.
 
-To keep a setup, type a name and click **Save set**. Saved sets are kept per character, and you can load or delete them from the list.
+To keep a setup, type a name and click **Save set**. Saved sets are kept per character, and each one in the list has **Send** (sends that set's message once, to its channels), **Load** and **Delete** buttons.
 
 ## Saved files
 

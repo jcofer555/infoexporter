@@ -2818,6 +2818,12 @@ local function Draw()
     local sets = CharSets(name)
     local removeName = nil
     for _, sn in ipairs(SortedKeys(sets)) do
+        -- Send: loads the set and sends its message once (one click = one send, like the main Send button).
+        if (imgui.Button('Send##lfpsend' .. sn)) then
+            ApplySet(sets[sn]); S.setName[1] = sn
+            Send((BuildMessage(levels, mainId)))
+        end
+        imgui.SameLine()
         if (imgui.Button('Load##lfpload' .. sn)) then ApplySet(sets[sn]); S.setName[1] = sn; S.status = 'Loaded set "' .. sn .. '".' end
         imgui.SameLine()
         if (imgui.Button('Delete##lfpdel' .. sn)) then removeName = sn end
