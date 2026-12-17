@@ -2274,6 +2274,19 @@ info.guides = (function()
         end
     end
 
+    -- Page title for a Previous / Next name (a page title, mission name or quest name), or nil.
+    local function Resolve(name)
+        local g = Load()
+        if (not g or name == nil) then return nil end
+        if (g.pages[name]) then return name end
+        local n = Squash(name)
+        for _, c in ipairs({ n, (n:gsub('^the', '')), 'the' .. n }) do
+            if (g.keys.q[c]) then return g.keys.q[c] end
+            if (g.keys.m[c]) then return g.keys.m[c] end
+        end
+        return nil
+    end
+
     -- Called by the Quests / Missions list when an entry is double-clicked.
     local function OpenEntry(kind, areaKey, name)
         Open(Find(kind, areaKey, name), name)
@@ -2351,12 +2364,30 @@ info.guides = (function()
                 if (p.h and #p.h > 0 and imgui.BeginTable('guidehdr', 2, ImGuiTableFlags_RowBg)) then
                     imgui.TableSetupColumn('Field', ImGuiTableColumnFlags_WidthFixed or 16, 110)
                     imgui.TableSetupColumn('Value')
-                    for _, f in ipairs(p.h) do
+                    local goTo = nil
+                    for fi, f in ipairs(p.h) do
                         imgui.TableNextRow()
                         imgui.TableSetColumnIndex(0); imgui.TextDisabled(f[1])
-                        imgui.TableSetColumnIndex(1); imgui.TextWrapped(f[2])
+                        imgui.TableSetColumnIndex(1)
+                        -- Previous / Next: each linked page is a button-like row that opens it.
+                        local links = (f[1] == 'Previous' and p.pv) or (f[1] == 'Next' and p.nx) or nil
+                        local shown = false
+                        if (links ~= nil) then
+                            for li, name in ipairs(links) do
+                                local t = Resolve(name)
+                                if (t ~= nil) then
+                                    local lp = g.pages[t]
+                                    local label = t .. ((lp and lp.n) and (': ' .. lp.n) or '')
+                                    if (imgui.Selectable(label .. '  >##gl' .. fi .. '_' .. li)) then goTo = t end
+                                    if (imgui.IsItemHovered()) then imgui.SetTooltip('Open this walkthrough') end
+                                    shown = true
+                                end
+                            end
+                        end
+                        if (not shown) then imgui.TextWrapped(f[2]) end
                     end
                     imgui.EndTable()
+                    if (goTo ~= nil) then Open(goTo, goTo) end
                 end
                 if (p.k and #p.k > 0) then
                     imgui.Spacing()
