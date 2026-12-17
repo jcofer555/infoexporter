@@ -2938,38 +2938,55 @@ local function Draw()
     if (C.err) then imgui.Text(C.err); return end
     local sections = C.data
 
+    -- Filters, one per row with its label on the left so each box is easy to tell apart.
+    local player = AshitaCore:GetMemoryManager():GetPlayer()
+    local mainId = player:GetMainJob()
+    local mainLvl = player:GetMainJobLevel()
+    local LX = 130 -- x where every filter control starts
+
+    imgui.Text('Section:'); imgui.SameLine(LX)
     imgui.SetNextItemWidth(300)
     local label = (C.section > 0 and sections[C.section]) and sections[C.section].title or 'All sections'
-    if (imgui.BeginCombo('Section##camps', label)) then
+    if (imgui.BeginCombo('##campssection', label)) then
         if (imgui.Selectable('All sections##campsall', C.section == 0)) then C.section = 0 end
         for i, s in ipairs(sections) do
             if (imgui.Selectable(s.title .. '##campsec' .. i, C.section == i)) then C.section = i end
         end
         imgui.EndCombo()
     end
-    imgui.SameLine()
-    imgui.SetNextItemWidth(260)
-    if (imgui.BeginCombo('Zone##camps', C.zone or 'All zones')) then
+
+    imgui.Text('Zone:'); imgui.SameLine(LX)
+    imgui.SetNextItemWidth(300)
+    if (imgui.BeginCombo('##campszone', C.zone or 'All zones')) then
         if (imgui.Selectable('All zones##campszall', C.zone == nil)) then C.zone = nil end
         for i, z in ipairs(Zones()) do
             if (imgui.Selectable(z .. '##campz' .. i, C.zone == z)) then C.zone = z end
         end
         imgui.EndCombo()
     end
-    imgui.SetNextItemWidth(200)
-    imgui.InputText('Search##camps', C.search, 64)
-    imgui.SameLine()
 
-    local player = AshitaCore:GetMemoryManager():GetPlayer()
-    local mainId = player:GetMainJob()
-    local mainLvl = player:GetMainJobLevel()
+    imgui.Text('Text search:'); imgui.SameLine(LX)
+    imgui.SetNextItemWidth(300)
+    imgui.InputText('##campssearch', C.search, 64)
+    imgui.SameLine(); imgui.TextDisabled('zone, camp, mob or notes')
+
+    imgui.Text('Level range:'); imgui.SameLine(LX)
     imgui.SetNextItemWidth(80)
-    imgui.InputText('Level range##camps', C.range, 16)
-    if (C.range[1]:gsub('%s', '') ~= '' and TypedRange() == nil) then
-        imgui.SameLine(); imgui.TextDisabled('(type like 30-35 or 30)')
-    end
+    imgui.InputText('##campsrange', C.range, 16)
     imgui.SameLine()
-    imgui.Checkbox(string.format('Only camps for my level (%s %d)##camps', JobNames[mainId] or '?', mainLvl or 0), C.myLevel)
+    if (C.range[1]:gsub('%s', '') ~= '' and TypedRange() == nil) then
+        imgui.TextColored({ 1.0, 0.5, 0.4, 1.0 }, 'type like 30-35 or 30')
+    else
+        imgui.TextDisabled('like 30-35 or 30')
+    end
+
+    imgui.Text('My level:'); imgui.SameLine(LX)
+    imgui.Checkbox(string.format('Only camps for %s %d##campsmine', JobNames[mainId] or '?', mainLvl or 0), C.myLevel)
+
+    if (imgui.Button('Clear filters##camps')) then
+        C.section, C.zone, C.search[1], C.range[1], C.myLevel[1] = 0, nil, '', '', false
+    end
+    imgui.Separator()
 
     if (C.section > 0 and sections[C.section] and (sections[C.section].intro or '') ~= '') then
         imgui.PushTextWrapPos(0)
