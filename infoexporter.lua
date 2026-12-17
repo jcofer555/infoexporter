@@ -3116,6 +3116,96 @@ return { Draw = DrawItems, SetSearch = ItemsSetSearch, OnLoad = ItemsOnLoad, OnP
 end)()
 -- ===== end Items tab =====
 
+-- ===== Auto-translate =====
+-- Auto-translate phrases for LFP messages, done the same way as xmacro: the game stores a phrase
+-- as 6 bytes, 0xFD 0x02 0x02 <id high> <id low> 0xFD, and atlist.lua (the same file xmacro ships,
+-- from Windower's public resource data) lists every English phrase with its id. In a message,
+-- {Phrase} is sent as that phrase (case doesn't matter; {jobs} and {main} are filled in first).
+info.autotrans = (function()
+    local T = { list = nil, map = nil, cats = {}, search = { '' }, cat = 0, failed = nil }
+
+    local function Code(id) return string.char(0xFD, 0x02, 0x02, math.floor(id / 256), id % 256, 0xFD) end
+
+    local function Load()
+        if (T.list ~= nil) then return T.list end
+        T.list, T.map = {}, {}
+        local paths = {}
+        if (addon ~= nil and type(addon.path) == 'string') then paths[#paths + 1] = addon.path .. 'atlist.lua' end
+        paths[#paths + 1] = AshitaCore:GetInstallPath() .. 'addons\\infoexporter\\atlist.lua'
+        for _, path in ipairs(paths) do
+            local chunk = loadfile(path)
+            if (chunk ~= nil) then
+                local ok, data = pcall(chunk)
+                if (ok and type(data) == 'table' and type(data.phrases) == 'table') then
+                    T.cats = data.categories or {}
+                    for _, e in ipairs(data.phrases) do
+                        -- A low byte of 0 would end the chat text early, so those phrases are skipped.
+                        if (e[1] % 256 ~= 0) then
+                            T.list[#T.list + 1] = e
+                            T.map[e[2]:lower()] = T.map[e[2]:lower()] or Code(e[1])
+                        end
+                    end
+                    return T.list
+                end
+            end
+        end
+        T.failed = 'atlist.lua was not found next to infoexporter.lua.'
+        return T.list
+    end
+
+    -- Replaces each known {Phrase} with its auto-translate code. Unknown tags are left as typed.
+    local function Convert(msg)
+        if (not msg:find('{', 1, true)) then return msg end
+        Load()
+        return (msg:gsub('{([^{}\r\n]+)}', function(n)
+            return T.map[n:lower():gsub('^%s+', ''):gsub('%s+$', '')]
+        end))
+    end
+
+    -- Phrase picker for the LFP tab: pick a category and/or search, click a phrase to add it.
+    local function DrawPicker(target)
+        Load()
+        imgui.Text('Auto-translate')
+        imgui.SameLine()
+        imgui.TextDisabled('(click a phrase to add it as {Phrase}; it is sent as auto-translate)')
+        if (T.failed) then imgui.TextDisabled(T.failed) return end
+        imgui.SetNextItemWidth(170)
+        if (imgui.BeginCombo('##lfpatcat', T.cat == 0 and 'All categories' or (T.cats[T.cat] or '?'))) then
+            if (imgui.Selectable('All categories', T.cat == 0)) then T.cat = 0 end
+            for _, k in ipairs(SortedKeys(T.cats)) do
+                if (imgui.Selectable(T.cats[k] .. '##lfpatc' .. k, T.cat == k)) then T.cat = k end
+            end
+            imgui.EndCombo()
+        end
+        imgui.SameLine()
+        imgui.SetNextItemWidth(200)
+        imgui.InputText('Search phrases##lfpat', T.search, 64)
+        local q = (T.search[1] or ''):lower()
+        if (q == '' and T.cat == 0) then
+            imgui.TextDisabled('Pick a category or type to search, e.g. "party", "looking", "level".')
+            return
+        end
+        local shown = 0
+        if (imgui.BeginChild('lfpatlist', { 0, 120 }, true)) then
+            for _, e in ipairs(T.list) do
+                if ((T.cat == 0 or e[3] == T.cat) and (q == '' or e[2]:lower():find(q, 1, true))) then
+                    shown = shown + 1
+                    if (imgui.Selectable(e[2] .. '##lfpat' .. e[1])) then
+                        local cur = target[1] or ''
+                        target[1] = cur .. ((cur ~= '' and not cur:find('%s$')) and ' ' or '') .. '{' .. e[2] .. '}'
+                    end
+                    if (shown >= 80) then break end
+                end
+            end
+            if (shown == 0) then imgui.TextDisabled('No phrases match.') end
+        end
+        imgui.EndChild()
+    end
+
+    return { Convert = Convert, DrawPicker = DrawPicker }
+end)()
+-- ===== end Auto-translate =====
+
 -- ===== Looking for Party tab =====
 -- Builds a "looking for party" message from the jobs you pick (with their real levels) and sends it
 -- to the chat channels you tick. A message is only ever sent when you click Send: there is no
@@ -3242,6 +3332,7 @@ local SEND_GAP = 2
 local function Send(msg)
     if (os.clock() < S.lastSend) then S.status = 'Wait a moment before sending again.'; return end
     if (msg == '') then S.status = 'The message is empty.'; return end
+    msg = info.autotrans.Convert(msg) -- {Phrase} -> auto-translate phrase
     local cmds, sent, tellErr = {}, {}, false
     for _, c in ipairs(CHANNELS) do
         if (S.channels[c[3]]) then
@@ -3376,7 +3467,8 @@ local function Draw()
         end
         imgui.EndCombo()
     end
-    imgui.TextDisabled('{jobs} = picked jobs with levels, {main} = your main job')
+    imgui.TextDisabled('{jobs} = picked jobs with levels, {main} = your main job, {Phrase} = auto-translate')
+    info.autotrans.DrawPicker(S.message)
     local msg, njobs = BuildMessage(levels, mainId)
     imgui.TextWrapped('Preview: ' .. msg)
     if (njobs == 0 and S.message[1]:find('{jobs}', 1, true)) then imgui.TextDisabled('Pick at least one job above.') end

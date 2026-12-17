@@ -4,7 +4,7 @@ An Ashita v4 addon for HorizonXI. It keeps a record of every character you log i
 
 ## Install
 
-1. Copy this whole repo into `addons\infoexporter\`, so you have `addons\infoexporter\infoexporter.lua`, `slips.lua`, `exp_camps.lua`, `aggro_mobs.lua`, `log_guides.lua` and the `metrics\` folder side by side.
+1. Copy this whole repo into `addons\infoexporter\`, so you have `addons\infoexporter\infoexporter.lua`, `slips.lua`, `exp_camps.lua`, `aggro_mobs.lua`, `log_guides.lua`, `atlist.lua` and the `metrics\` folder side by side.
 2. Optional: put `log_names.lua` next to it, or in `config\addons\infoexporter\`. It holds the quest and mission names shown on the Quests and Missions tabs.
 3. In game, type `/addon load infoexporter`.
 
@@ -148,6 +148,7 @@ The LFP (looking for party) tab helps you advertise for a party:
 
 1. Tick the jobs to list. Only jobs you've unlocked are shown, with their real levels.
 2. Pick a message from the template list, or type your own. You can manage the list too: **Add as template** adds the text in the box, **Save changes to template** overwrites the picked template with it, **Remove template** deletes the picked one, and **Reset templates** brings back the defaults. `{jobs}` becomes the jobs you ticked with their levels (for example `WAR75/NIN37`; pick a slash, space, dash, comma or spaced slash between them; the comma choice reads `NIN28 or THF16` for two jobs and `NIN28, THF16, or WAR75` for three or more with **Job separator**), and `{main}` becomes your current main job.
+   **Auto-translate:** pick a category or search under the message box and click a phrase to add it as `{Phrase}` (for example `{Looking for Party}`). It's sent as the game's auto-translate phrase, the same way xmacro does it, using `atlist.lua` (every English phrase, from Windower's public resource data). Unknown `{tags}` are sent as typed.
 3. Tick where to send it: Say, Party, Linkshell, Linkshell2, Shout, Yell or Tell. For Tell, type the player's name.
 4. Click **Send**. Each click sends the message once to each ticked channel. When several channels are ticked, the messages go out 2 seconds apart so the game doesn't drop any. Nothing repeats or sends on a timer, so it stays within HorizonXI's rules against automation.
 
