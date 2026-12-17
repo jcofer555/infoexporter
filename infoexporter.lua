@@ -1806,7 +1806,11 @@ local function DrawKeyItemSection(title, list, filter)
     if (#shown == 0) then
         imgui.TextDisabled(filter ~= '' and 'No matches.' or 'None.')
     else
-        for _, n in ipairs(shown) do imgui.TextUnformatted(n) end
+        for _, n in ipairs(shown) do
+            -- Double-click lists the quests and missions that name this key item.
+            if (info.guides.DoubleClickRow(n, 'ki' .. title .. n)) then info.guides.OpenKI(n) end
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('Double-click to see which quests and missions use it') end
+        end
     end
 end
 
@@ -2088,6 +2092,7 @@ local function AreaEntries(kind, area, raw, status)
 end
 
 local function DrawLog(d, kind, areas)
+    info.guides.TakeJump(kind)
     local raw = {}
     for t, hex in pairs(d.logFlags or {}) do raw[t] = hex end
     if (next(raw) == nil) then
@@ -2123,7 +2128,11 @@ local function DrawLog(d, kind, areas)
                     imgui.Separator()
                 end
                 for _, en in ipairs(entries) do
-                    imgui.TextUnformatted(en.name)
+                    -- Double-click opens the walkthrough from the HorizonXI wiki.
+                    if (info.guides.DoubleClickRow(en.name, kind .. a.key .. en.name, info.guides.IsHighlighted(kind, en.name))) then
+                        info.guides.OpenEntry(kind, a.key, en.name)
+                    end
+                    if (imgui.IsItemHovered()) then imgui.SetTooltip('Double-click for the walkthrough') end
                     imgui.SameLine()
                     if (en.done) then
                         imgui.TextColored({ 0.4, 1.0, 0.4, 1.0 }, '[Completed]')
@@ -2137,6 +2146,272 @@ local function DrawLog(d, kind, areas)
     if (total == 0) then imgui.TextDisabled(filter ~= '' and 'No matches.' or 'Nothing to show for this filter.') end
 end
 -- ===== end Quests / Missions tabs =====
+
+-- ===== Quest / mission walkthroughs =====
+-- Double-click a quest or mission to open its walkthrough (from the HorizonXI wiki, bundled in
+-- log_guides.lua). Double-click a key item to see the quests and missions that name it, and click
+-- one to jump to it in the Quests or Missions tab. Wrapped in a function to stay under the
+-- main chunk's local limit.
+info.guides = (function()
+    local G = { data = nil, title = nil, missing = nil, ki = nil, jump = nil, highlight = nil,
+        lines = {}, logMap = nil, logMapFor = nil, logMapAt = 0, kiIndex = nil }
+
+    local function Load()
+        if (G.data ~= nil) then return G.data end
+        local paths = {}
+        if (addon ~= nil and type(addon.path) == 'string') then paths[#paths + 1] = addon.path .. 'log_guides.lua' end
+        paths[#paths + 1] = AshitaCore:GetInstallPath() .. 'addons\\infoexporter\\log_guides.lua'
+        for _, path in ipairs(paths) do
+            local chunk = loadfile(path)
+            if (chunk ~= nil) then
+                local ok, t = pcall(chunk)
+                if (ok and type(t) == 'table' and type(t.pages) == 'table') then
+                    G.data = t
+                    return t
+                end
+            end
+        end
+        G.data = false
+        return false
+    end
+
+    -- Lowercase letters and digits only, so "A Sentrys Peril" matches "A Sentry's Peril".
+    local function Squash(s) return (tostring(s or ''):lower():gsub('[^%w]', '')) end
+    -- Key item names also drop a trailing "(...)" such as "Letter to the Consuls (Bastok)".
+    local function SquashKI(s) return Squash((tostring(s or ''):gsub('%s*%b()%s*$', ''))) end
+
+    -- Wiki page title for a log entry, or nil.
+    local NATIONS = { sandoria = true, bastok = true, windurst = true }
+    local function Find(kind, areaKey, name)
+        local g = Load()
+        if (not g) then return nil end
+        local n = Squash(name)
+        local cands = {}
+        if (kind == 'quests' and NATIONS[areaKey]) then cands[#cands + 1] = n .. areaKey end
+        cands[#cands + 1] = n
+        cands[#cands + 1] = (n:gsub('%d+$', ''))
+        for nat in pairs(NATIONS) do cands[#cands + 1] = (n:gsub(nat .. '%d*$', '')) end
+        local prim = g.keys[kind == 'missions' and 'm' or 'q'] or {}
+        local sec = g.keys[kind == 'missions' and 'q' or 'm'] or {}
+        for _, c in ipairs(cands) do if (c ~= '' and prim[c]) then return prim[c] end end
+        for _, c in ipairs(cands) do if (c ~= '' and sec[c]) then return sec[c] end end
+        return nil
+    end
+
+    -- Squashed names of the key items this character has.
+    local ownedFor, owned = nil, {}
+    local function Owned(d)
+        local ki = d and d.keyitems
+        if (ownedFor ~= ki) then
+            ownedFor, owned = ki, {}
+            for _, id in ipairs((ki and ki.ids) or {}) do
+                local n = KeyItemName(id)
+                if (n ~= nil) then owned[SquashKI(n)] = true end
+            end
+        end
+        return owned
+    end
+
+    local function Open(title, wantedName)
+        G.title, G.missing = title, (title == nil) and wantedName or nil
+        G.lines = {}
+        local g = Load()
+        local p = g and title and g.pages[title]
+        if (p and p.b) then
+            for line in (p.b .. '\n'):gmatch('(.-)\n') do G.lines[#G.lines + 1] = line end
+        end
+    end
+
+    -- Called by the Quests / Missions list when an entry is double-clicked.
+    local function OpenEntry(kind, areaKey, name)
+        Open(Find(kind, areaKey, name), name)
+    end
+
+    -- Every quest and mission in this character's log: page title -> { kind, name, done }.
+    local function LogMap(d, areaLists)
+        if (G.logMapFor == d and os.clock() - G.logMapAt < 2 and G.logMap) then return G.logMap end
+        local map = {}
+        local raw = d and d.logFlags or {}
+        if (next(raw) ~= nil) then
+            for kind, areas in pairs(areaLists) do
+                for _, a in ipairs(areas) do
+                    for _, en in ipairs(AreaEntries(kind, a, raw, 1)) do
+                        local t = Find(kind, a.key, en.name)
+                        if (t ~= nil and (map[t] == nil or en.done)) then
+                            map[t] = { kind = kind, name = en.name, done = en.done }
+                        end
+                    end
+                end
+            end
+        end
+        G.logMap, G.logMapFor, G.logMapAt = map, d, os.clock()
+        return map
+    end
+
+    -- Key item (squashed) -> list of { title, reward }.
+    local function KIIndex()
+        if (G.kiIndex ~= nil) then return G.kiIndex end
+        local idx = {}
+        local g = Load()
+        if (g) then
+            for title, p in pairs(g.pages) do
+                for _, k in ipairs(p.k or {}) do
+                    local key = SquashKI(k[1])
+                    idx[key] = idx[key] or {}
+                    table.insert(idx[key], { title = title, reward = k[2] == true })
+                end
+            end
+            for _, list in pairs(idx) do table.sort(list, function(x, y) return x.title < y.title end) end
+        end
+        G.kiIndex = idx
+        return idx
+    end
+
+    local function Green(t) imgui.TextColored({ 0.4, 1.0, 0.4, 1.0 }, t) end
+    local function Orange(t) imgui.TextColored({ 1.0, 0.65, 0.1, 1.0 }, t) end
+
+    -- A list row that reacts to a double click. Returns true when double-clicked.
+    local function DoubleClickRow(label, id, selected)
+        local w = imgui.CalcTextSize(label)
+        if (type(w) == 'table') then w = w.x or w[1] end
+        imgui.Selectable(label .. '##' .. id, selected == true, ImGuiSelectableFlags_AllowDoubleClick or 4, { (w or 100) + 4, 0 })
+        return imgui.IsItemHovered() and imgui.IsMouseDoubleClicked(0)
+    end
+
+    local function DrawGuideWindow(d)
+        if (G.title == nil and G.missing == nil) then return end
+        imgui.SetNextWindowSize({ 560, 520 }, ImGuiCond_FirstUseEver)
+        local open = { true }
+        if (imgui.Begin('Walkthrough##infoguide', open)) then
+          local okB, errB = pcall(function()
+            local g = Load()
+            if (not g) then
+                imgui.TextWrapped('log_guides.lua was not found next to infoexporter.lua.')
+            elseif (G.title == nil) then
+                imgui.TextWrapped('No HorizonXI wiki walkthrough found for "' .. tostring(G.missing) .. '".')
+            else
+                local p = g.pages[G.title] or {}
+                imgui.TextColored({ 1.0, 0.85, 0.4, 1.0 }, G.title .. (p.n and (': ' .. p.n) or ''))
+                imgui.TextDisabled('horizonffxi.wiki/' .. G.title:gsub(' ', '_'))
+                imgui.Separator()
+                if (p.h and #p.h > 0 and imgui.BeginTable('guidehdr', 2, ImGuiTableFlags_RowBg)) then
+                    imgui.TableSetupColumn('Field', ImGuiTableColumnFlags_WidthFixed or 16, 110)
+                    imgui.TableSetupColumn('Value')
+                    for _, f in ipairs(p.h) do
+                        imgui.TableNextRow()
+                        imgui.TableSetColumnIndex(0); imgui.TextDisabled(f[1])
+                        imgui.TableSetColumnIndex(1); imgui.TextWrapped(f[2])
+                    end
+                    imgui.EndTable()
+                end
+                if (p.k and #p.k > 0) then
+                    imgui.Spacing()
+                    imgui.Text('Key items')
+                    imgui.Separator()
+                    local have = Owned(d)
+                    for i, k in ipairs(p.k) do
+                        imgui.Bullet()
+                        imgui.SameLine()
+                        if (DoubleClickRow(k[1], 'gki' .. i)) then G.ki = k[1] end
+                        if (imgui.IsItemHovered()) then imgui.SetTooltip('Double-click for every quest and mission that names this key item.') end
+                        imgui.SameLine()
+                        if (have[SquashKI(k[1])]) then Green('[You have it]') else imgui.TextDisabled('[Not owned]') end
+                        if (k[2]) then imgui.SameLine(); imgui.TextDisabled('(reward)') end
+                    end
+                end
+                imgui.Spacing()
+                for _, line in ipairs(G.lines) do
+                    if (line:sub(1, 1) == '#') then
+                        imgui.Spacing()
+                        imgui.TextColored({ 0.55, 0.8, 1.0, 1.0 }, line:sub(2))
+                        imgui.Separator()
+                    else
+                        local sp = #(line:match('^( *)') or '')
+                        local depth = math.floor(sp / 2)
+                        if (depth > 0) then imgui.Indent(depth * 14) end
+                        imgui.TextWrapped(line:sub(sp + 1))
+                        if (depth > 0) then imgui.Unindent(depth * 14) end
+                    end
+                end
+                imgui.Spacing()
+                imgui.TextDisabled('Text from the HorizonXI wiki (CC BY-SA 4.0).')
+            end
+          end)
+          if (not okB) then imgui.TextWrapped('Error: ' .. tostring(errB)) end
+        end
+        imgui.End()
+        if (not open[1]) then G.title, G.missing = nil, nil end
+    end
+
+    local function DrawKIWindow(d, areaLists)
+        if (G.ki == nil) then return end
+        imgui.SetNextWindowSize({ 460, 320 }, ImGuiCond_FirstUseEver)
+        local open = { true }
+        if (imgui.Begin('Key item##infokipop', open)) then
+          local okB, errB = pcall(function()
+            imgui.TextColored({ 1.0, 0.85, 0.4, 1.0 }, G.ki)
+            local have = Owned(d)[SquashKI(G.ki)]
+            imgui.SameLine()
+            if (have) then Green('[You have it]') else imgui.TextDisabled('[Not owned]') end
+            imgui.Separator()
+            local list = (Load() and KIIndex()[SquashKI(G.ki)]) or {}
+            if (#list == 0) then
+                imgui.TextWrapped('No quest or mission page on the HorizonXI wiki names this key item.')
+            else
+                imgui.TextDisabled('Click one to find it in the Quests / Missions tab.')
+                local map = LogMap(d, areaLists)
+                if (imgui.BeginTable('kiquests', 2, ImGuiTableFlags_RowBg)) then
+                    imgui.TableSetupColumn('Quest / mission')
+                    imgui.TableSetupColumn('Status', ImGuiTableColumnFlags_WidthFixed or 16, 110)
+                    for i, e in ipairs(list) do
+                        local m = map[e.title]
+                        local pg = Load().pages[e.title]
+                        local label = e.title .. ((pg and pg.n) and (': ' .. pg.n) or '')
+                        imgui.TableNextRow()
+                        imgui.TableSetColumnIndex(0)
+                        if (imgui.Selectable(label .. (e.reward and '  (reward)' or '') .. '##kiq' .. i)) then
+                            if (m ~= nil) then
+                                G.jump = { kind = m.kind, name = m.name }
+                                G.highlight = { kind = m.kind, name = m.name }
+                            end
+                            Open(e.title, e.title) -- show its walkthrough too
+                        end
+                        imgui.TableSetColumnIndex(1)
+                        if (m == nil) then imgui.TextDisabled('Not started')
+                        elseif (m.done) then Green('Completed')
+                        else Orange('Current') end
+                    end
+                    imgui.EndTable()
+                end
+            end
+          end)
+          if (not okB) then imgui.TextWrapped('Error: ' .. tostring(errB)) end
+        end
+        imgui.End()
+        if (not open[1]) then G.ki = nil end
+    end
+
+    -- Tab flag for the Quests / Missions tab: selected once after a jump.
+    local function TabFlags(kind)
+        if (G.jump ~= nil and G.jump.kind == kind) then return ImGuiTabItemFlags_SetSelected or 2 end
+        return 0
+    end
+    -- Called at the top of DrawLog: applies a pending jump to the filters.
+    local function TakeJump(kind)
+        if (G.jump == nil or G.jump.kind ~= kind) then return end
+        LogSearch[kind][1] = G.jump.name
+        LogFilter[kind].status, LogFilter[kind].area = 1, 1
+        G.jump = nil
+    end
+    local function IsHighlighted(kind, name)
+        return G.highlight ~= nil and G.highlight.kind == kind and G.highlight.name == name
+    end
+
+    return { OpenEntry = OpenEntry, DrawGuideWindow = DrawGuideWindow, DrawKIWindow = DrawKIWindow,
+        OpenKI = function(name) G.ki = name end, TabFlags = TabFlags, TakeJump = TakeJump,
+        IsHighlighted = IsHighlighted, DoubleClickRow = DoubleClickRow, Has = function(name) return Load() and KIIndex()[SquashKI(name)] ~= nil end }
+end)()
+-- ===== end Quest / mission walkthroughs =====
 
 -- ===== Items tab =====
 -- Wrapped in its own function so its locals do not count toward the 200 local limit of the main chunk.
@@ -3707,11 +3982,17 @@ local function DrawInfoWindow()
                     DrawKeyItems(d)
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Quests')) then
+                local logTabFlags = info.guides.TabFlags('quests')
+                local logTabOpen
+                if (logTabFlags ~= 0) then logTabOpen = imgui.BeginTabItem('Quests', nil, logTabFlags) else logTabOpen = imgui.BeginTabItem('Quests') end
+                if (logTabOpen) then
                     DrawLog(d, 'quests', QuestAreas)
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Missions')) then
+                local logTabFlags = info.guides.TabFlags('missions')
+                local logTabOpen
+                if (logTabFlags ~= 0) then logTabOpen = imgui.BeginTabItem('Missions', nil, logTabFlags) else logTabOpen = imgui.BeginTabItem('Missions') end
+                if (logTabOpen) then
                     DrawLog(d, 'missions', MissionAreas)
                     imgui.EndTabItem()
                 end
@@ -3749,6 +4030,12 @@ local function DrawInfoWindow()
         end
     end
     imgui.End()
+    -- Walkthrough and key item windows (opened by double-clicking in the Quests, Missions and Key Items tabs).
+    do
+        local gd = infoSelected and infoData[infoSelected]
+        info.guides.DrawGuideWindow(gd)
+        info.guides.DrawKIWindow(gd, { quests = QuestAreas, missions = MissionAreas })
+    end
     info.theme.Pop(themeCount)
 
     -- The window's X hides it like the Hide button instead of closing it (/info does the same).

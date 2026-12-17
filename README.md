@@ -4,7 +4,7 @@ An Ashita v4 addon for HorizonXI. It keeps a record of every character you log i
 
 ## Install
 
-1. Copy this whole repo into `addons\infoexporter\`, so you have `addons\infoexporter\infoexporter.lua`, `slips.lua`, `exp_camps.lua`, `aggro_mobs.lua` and the `metrics\` folder side by side.
+1. Copy this whole repo into `addons\infoexporter\`, so you have `addons\infoexporter\infoexporter.lua`, `slips.lua`, `exp_camps.lua`, `aggro_mobs.lua`, `log_guides.lua` and the `metrics\` folder side by side.
 2. Optional: put `log_names.lua` next to it, or in `config\addons\infoexporter\`. It holds the quest and mission names shown on the Quests and Missions tabs.
 3. In game, type `/addon load infoexporter`.
 
@@ -106,6 +106,11 @@ The Metrics tab runs the Metrics addon by Metra inside this window. You get its 
 
 Metrics commands such as `/met reset` and `/met nano` still work. If the tab shows an error, copy its text so it can be fixed.
 
+## Walkthroughs and key items
+
+- In the **Quests** and **Missions** tabs, double-click a quest or mission to open its walkthrough: start NPC, requirements, rewards and the steps, taken from the HorizonXI wiki (`log_guides.lua`, text under CC BY-SA 4.0). Any key items the page names are listed with **[You have it]** or **[Not owned]** (rewards are marked).
+- In the **Key Items** tab, double-click a key item to see every quest and mission that names it, with Completed / Current / Not started. Click one to jump to it in the Quests or Missions tab (it's highlighted and its walkthrough opens).
+
 ## Color themes
 
 The **Theme** dropdown above the tabs recolors the Character Info window and its
@@ -153,4 +158,4 @@ Metrics settings are stored in Ashita's per-character settings folders under `co
 ## Requirements
 
 - Ashita v4 (HorizonXI)
-- Nothing else. InfoExporter doesn't need any other addon: the storage slip list (`slips.lua`), the EXP camp list (`exp_camps.lua`), the aggro monster list (`aggro_mobs.lua`) and the Metrics code (`metrics\`) ship in its own folder. Keep the whole `addons\infoexporter\` folder together.
+- Nothing else. InfoExporter doesn't need any other addon: the storage slip list (`slips.lua`), the EXP camp list (`exp_camps.lua`), the aggro monster list (`aggro_mobs.lua`), the quest and mission walkthroughs (`log_guides.lua`) and the Metrics code (`metrics\`) ship in its own folder. Keep the whole `addons\infoexporter\` folder together.
