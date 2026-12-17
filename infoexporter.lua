@@ -2555,7 +2555,7 @@ local TEMPLATES = {
 -- '__separator' in lfp_settings.lua.
 local SEPARATORS = {
     { 'Slash  (NIN28/THF16)', '/' }, { 'Space  (NIN28 THF16)', ' ' }, { 'Dash  (NIN28-THF16)', '-' },
-    { 'Comma  (NIN28, THF16)', ', ' }, { 'Spaced slash  (NIN28 / THF16)', ' / ' },
+    { 'Comma + or  (NIN28 or THF16 / NIN28, THF16, or WAR75)', ', ', true }, { 'Spaced slash  (NIN28 / THF16)', ' / ' },
 }
 
 -- { label, command, key }
@@ -2634,7 +2634,15 @@ local function BuildMessage(levels, mainId)
         if (S.jobs[id] and (levels[id] or 0) > 0) then parts[#parts + 1] = JobNames[id] .. tostring(levels[id]) end
     end
     local sep = SEPARATORS[tonumber(S.all.__separator) or 1] or SEPARATORS[1]
-    local jobs = table.concat(parts, sep[2])
+    local jobs
+    if (sep[3] and #parts == 2) then
+        jobs = parts[1] .. ' or ' .. parts[2]           -- two jobs: "NIN28 or THF16"
+    elseif (sep[3] and #parts > 2) then
+        -- three or more: "NIN28, THF16, or WAR75"
+        jobs = table.concat(parts, ', ', 1, #parts - 1) .. ', or ' .. parts[#parts]
+    else
+        jobs = table.concat(parts, sep[2])
+    end
     local main = (JobNames[mainId] or '?') .. tostring(levels[mainId] or '')
     local msg = S.message[1]:gsub('{jobs}', function() return jobs end):gsub('{main}', function() return main end)
     return msg, #parts
