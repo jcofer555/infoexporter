@@ -2264,13 +2264,44 @@ info.guides = (function()
         return owned
     end
 
+    -- Walkthrough and key item windows stack: each one opened gets its own window (offset a little
+    -- from the last), and opening one that is already open brings it to the front.
+    G.wins, G.kiWins, G.nextId = {}, {}, 0
+    local MAX_WINDOWS = 10
     local function Open(title, wantedName)
-        G.title, G.missing = title, (title == nil) and wantedName or nil
-        G.lines = {}
+        local missing = (title == nil) and wantedName or nil
+        for _, w in ipairs(G.wins) do
+            if (w.title == title and w.missing == missing) then w.focus = true; return end
+        end
+        G.nextId = G.nextId + 1
+        local w = { id = G.nextId, title = title, missing = missing, lines = {}, focus = true }
         local g = Load()
         local p = g and title and g.pages[title]
         if (p and p.b) then
-            for line in (p.b .. '\n'):gmatch('(.-)\n') do G.lines[#G.lines + 1] = line end
+            for line in (p.b .. '\n'):gmatch('(.-)\n') do w.lines[#w.lines + 1] = line end
+        end
+        table.insert(G.wins, w)
+        if (#G.wins > MAX_WINDOWS) then table.remove(G.wins, 1) end
+    end
+    local function OpenKI(name)
+        for _, w in ipairs(G.kiWins) do
+            if (w.ki == name) then w.focus = true; return end
+        end
+        G.nextId = G.nextId + 1
+        table.insert(G.kiWins, { id = G.nextId, ki = name, focus = true })
+        if (#G.kiWins > MAX_WINDOWS) then table.remove(G.kiWins, 1) end
+    end
+    -- New windows open a little down and right of the last one; any window can be resized.
+    local function PlaceNext(w, sizeW, sizeH)
+        local k = (w.id - 1) % 8
+        imgui.SetNextWindowPos({ 120 + k * 30, 90 + k * 30 }, ImGuiCond_FirstUseEver)
+        imgui.SetNextWindowSize({ sizeW, sizeH }, ImGuiCond_FirstUseEver)
+        if (imgui.SetNextWindowSizeConstraints ~= nil) then
+            pcall(imgui.SetNextWindowSizeConstraints, { 260, 160 }, { 4000, 4000 })
+        end
+        if (w.focus) then
+            w.focus = false
+            if (imgui.SetNextWindowFocus ~= nil) then imgui.SetNextWindowFocus() end
         end
     end
 
@@ -2345,11 +2376,12 @@ info.guides = (function()
         return imgui.IsItemHovered() and imgui.IsMouseDoubleClicked(0)
     end
 
-    local function DrawGuideWindow(d)
-        if (G.title == nil and G.missing == nil) then return end
-        imgui.SetNextWindowSize({ 560, 520 }, ImGuiCond_FirstUseEver)
+    local function DrawOneGuide(d, w)
+        G.title, G.missing, G.lines = w.title, w.missing, w.lines
+        PlaceNext(w, 560, 520)
         local open = { true }
-        if (imgui.Begin('Walkthrough##infoguide', open)) then
+        local name = 'Walkthrough: ' .. tostring(w.title or w.missing) .. '##infoguide' .. w.id
+        if (imgui.Begin(name, open)) then
           local okB, errB = pcall(function()
             local g = Load()
             if (not g) then
@@ -2397,7 +2429,7 @@ info.guides = (function()
                     for i, k in ipairs(p.k) do
                         imgui.Bullet()
                         imgui.SameLine()
-                        if (DoubleClickRow(k[1], 'gki' .. i)) then G.ki = k[1] end
+                        if (DoubleClickRow(k[1], 'gki' .. i)) then OpenKI(k[1]) end
                         if (imgui.IsItemHovered()) then imgui.SetTooltip('Double-click for every quest and mission that names this key item.') end
                         imgui.SameLine()
                         if (have[SquashKI(k[1])]) then Green('[You have it]') else imgui.TextDisabled('[Not owned]') end
@@ -2425,14 +2457,27 @@ info.guides = (function()
           if (not okB) then imgui.TextWrapped('Error: ' .. tostring(errB)) end
         end
         imgui.End()
-        if (not open[1]) then G.title, G.missing = nil, nil end
+        return open[1]
+    end
+    local function DrawGuideWindow(d)
+        local keep = {}
+        for _, w in ipairs(G.wins) do
+            if (DrawOneGuide(d, w)) then keep[#keep + 1] = w end
+        end
+        -- Windows opened while drawing (Previous / Next) were added to G.wins; keep them too.
+        for _, w in ipairs(G.wins) do
+            local found = false
+            for _, k in ipairs(keep) do if (k == w) then found = true end end
+            if (not found and w.focus) then keep[#keep + 1] = w end
+        end
+        G.wins = keep
     end
 
-    local function DrawKIWindow(d, areaLists)
-        if (G.ki == nil) then return end
-        imgui.SetNextWindowSize({ 460, 320 }, ImGuiCond_FirstUseEver)
+    local function DrawOneKI(d, w, areaLists)
+        G.ki = w.ki
+        PlaceNext(w, 460, 320)
         local open = { true }
-        if (imgui.Begin('Key item##infokipop', open)) then
+        if (imgui.Begin('Key item: ' .. tostring(w.ki) .. '##infokipop' .. w.id, open)) then
           local okB, errB = pcall(function()
             imgui.TextColored({ 1.0, 0.85, 0.4, 1.0 }, G.ki)
             local have = Owned(d)[SquashKI(G.ki)]
@@ -2473,7 +2518,19 @@ info.guides = (function()
           if (not okB) then imgui.TextWrapped('Error: ' .. tostring(errB)) end
         end
         imgui.End()
-        if (not open[1]) then G.ki = nil end
+        return open[1]
+    end
+    local function DrawKIWindow(d, areaLists)
+        local keep = {}
+        for _, w in ipairs(G.kiWins) do
+            if (DrawOneKI(d, w, areaLists)) then keep[#keep + 1] = w end
+        end
+        for _, w in ipairs(G.kiWins) do
+            local found = false
+            for _, k in ipairs(keep) do if (k == w) then found = true end end
+            if (not found and w.focus) then keep[#keep + 1] = w end
+        end
+        G.kiWins = keep
     end
 
     -- Tab flag for the Quests / Missions tab: selected once after a jump.
@@ -2493,7 +2550,7 @@ info.guides = (function()
     end
 
     return { OpenEntry = OpenEntry, DrawGuideWindow = DrawGuideWindow, DrawKIWindow = DrawKIWindow,
-        OpenKI = function(name) G.ki = name end, TabFlags = TabFlags, TakeJump = TakeJump,
+        OpenKI = OpenKI, TabFlags = TabFlags, TakeJump = TakeJump,
         IsHighlighted = IsHighlighted, DoubleClickRow = DoubleClickRow, Find = Find,
         Has = function(name) return Load() and KIIndex()[SquashKI(name)] ~= nil end,
         -- Key items named by quest / mission pages that this character doesn't have (display names).
