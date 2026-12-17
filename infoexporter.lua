@@ -2264,17 +2264,16 @@ info.guides = (function()
         return owned
     end
 
-    -- Walkthrough and key item windows stack: each one opened gets its own window (offset a little
-    -- from the last), and opening one that is already open brings it to the front.
+    -- One walkthrough window and one key item window: opening another quest / key item replaces
+    -- what the window shows. Both can be resized (drag an edge or the corner).
     G.wins, G.kiWins, G.nextId = {}, {}, 0
-    local MAX_WINDOWS = 10
+    local MAX_WINDOWS = 1
     local function Open(title, wantedName)
         local missing = (title == nil) and wantedName or nil
         for _, w in ipairs(G.wins) do
             if (w.title == title and w.missing == missing) then w.focus = true; return end
         end
-        G.nextId = G.nextId + 1
-        local w = { id = G.nextId, title = title, missing = missing, lines = {}, focus = true }
+        local w = { id = 1, title = title, missing = missing, lines = {}, focus = true }
         local g = Load()
         local p = g and title and g.pages[title]
         if (p and p.b) then
@@ -2287,8 +2286,7 @@ info.guides = (function()
         for _, w in ipairs(G.kiWins) do
             if (w.ki == name) then w.focus = true; return end
         end
-        G.nextId = G.nextId + 1
-        table.insert(G.kiWins, { id = G.nextId, ki = name, focus = true })
+        table.insert(G.kiWins, { id = 2, ki = name, focus = true })
         if (#G.kiWins > MAX_WINDOWS) then table.remove(G.kiWins, 1) end
     end
     -- New windows open a little down and right of the last one; any window can be resized.
@@ -2380,7 +2378,7 @@ info.guides = (function()
         G.title, G.missing, G.lines = w.title, w.missing, w.lines
         PlaceNext(w, 560, 520)
         local open = { true }
-        local name = 'Walkthrough: ' .. tostring(w.title or w.missing) .. '##infoguide' .. w.id
+        local name = 'Walkthrough##infoguide'
         if (imgui.Begin(name, open)) then
           local okB, errB = pcall(function()
             local g = Load()
@@ -2471,13 +2469,14 @@ info.guides = (function()
             if (not found and w.focus) then keep[#keep + 1] = w end
         end
         G.wins = keep
+        while (#keep > MAX_WINDOWS) do table.remove(keep, 1) end
     end
 
     local function DrawOneKI(d, w, areaLists)
         G.ki = w.ki
         PlaceNext(w, 460, 320)
         local open = { true }
-        if (imgui.Begin('Key item: ' .. tostring(w.ki) .. '##infokipop' .. w.id, open)) then
+        if (imgui.Begin('Key item##infokipop', open)) then
           local okB, errB = pcall(function()
             imgui.TextColored({ 1.0, 0.85, 0.4, 1.0 }, G.ki)
             local have = Owned(d)[SquashKI(G.ki)]
@@ -2531,6 +2530,7 @@ info.guides = (function()
             if (not found and w.focus) then keep[#keep + 1] = w end
         end
         G.kiWins = keep
+        while (#keep > MAX_WINDOWS) do table.remove(keep, 1) end
     end
 
     -- Tab flag for the Quests / Missions tab: selected once after a jump.
