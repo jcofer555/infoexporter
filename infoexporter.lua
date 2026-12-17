@@ -810,6 +810,8 @@ function info.CollectInfo()
     local okGil, gil = pcall(GetGil)
     if (okGil and type(gil) == 'number') then d.gil = gil end
 
+    -- Which job the skill levels below were read on (the Maxed flag depends on the job).
+    d.skillsJob = { main = st.mainjob, mainlvl = st.mainlvl, sub = st.subjob, sublvl = st.sublvl, time = d.updated }
     for id in pairs(CombatSkills) do
         local s = player:GetCombatSkill(id)
         d.combat[id] = { SkillField(s, { 'GetSkill', 'Skill' }), SkillField(s, { 'GetCapped', 'IsCapped', 'Capped' }) }
@@ -883,6 +885,23 @@ function info.CollectInfo()
     infoData[name] = d
     infoSelected = infoSelected or name
     SaveInfo()
+end
+
+-- "Captured on WAR 30 / NIN 15" line for the Combat, Crafting and Magic tabs.
+function info.DrawSkillsJob(d)
+    local j = d.skillsJob
+    if (j == nil) then
+        imgui.TextDisabled('Job these were captured on: unknown (run /info to record it)')
+        return
+    end
+    imgui.Text('Captured on: ' .. info.JobText(j.main, j.mainlvl, j.sub, j.sublvl))
+    if (j.time ~= nil) then
+        imgui.SameLine()
+        imgui.TextDisabled('  ' .. os.date('%Y-%m-%d %H:%M', j.time))
+    end
+    if (imgui.IsItemHovered()) then
+        imgui.SetTooltip('Skill levels and the Maxed column are from when you were on this job.')
+    end
 end
 
 local function DrawSkillTable(id, names, data, isCraft)
@@ -1124,24 +1143,36 @@ local function DrawExpBoost(d)
 end
 -- ===== end EXP boost tracker =====
 
+-- "WAR 30 / NIN 15" from saved job ids and levels.
+function info.JobText(main, mainlvl, sub, sublvl)
+    local job = (JobNames[main] or '?') .. ' ' .. tostring(mainlvl or 0)
+    if ((sub or 0) > 0) then
+        job = job .. ' / ' .. (JobNames[sub] or '?') .. ' ' .. tostring(sublvl or 0)
+    end
+    return job
+end
+
+-- Job, level, EXP / TNL and the EXP boost line. Drawn above the tabs so it shows on every tab.
+function info.DrawJobHeader(d)
+    local s = d.status
+    if (s == nil) then
+        imgui.TextDisabled('No data yet. Run /info on this character.')
+        return
+    end
+    imgui.Text(info.JobText(s.mainjob, s.mainlvl, s.subjob, s.sublvl))
+    if ((s.expmax or 0) > 0) then
+        imgui.SameLine()
+        imgui.Text('   EXP ' .. tostring(s.exp or 0) .. '/' .. tostring(s.expmax) .. '  TNL ' .. tostring(s.expmax - (s.exp or 0)))
+    end
+    DrawExpBoost(d)
+end
+
 local function DrawStatus(d)
     local s = d.status
     if (s == nil) then
         imgui.TextDisabled('No data yet. Run /info on this character.')
         return
     end
-
-    local job = (JobNames[s.mainjob] or '?') .. ' ' .. tostring(s.mainlvl or 0)
-    if ((s.subjob or 0) > 0) then
-        job = job .. ' / ' .. (JobNames[s.subjob] or '?') .. ' ' .. tostring(s.sublvl or 0)
-    end
-    imgui.Text(job)
-    if ((s.expmax or 0) > 0) then
-        imgui.SameLine()
-        imgui.Text('   EXP ' .. tostring(s.exp or 0) .. '/' .. tostring(s.expmax) .. '  TNL ' .. tostring(s.expmax - (s.exp or 0)))
-    end
-    DrawExpBoost(d)
-    imgui.Separator()
 
     -- /checkparam <me> details (accuracy, evasion, etc.), shown to the right of the stats.
     local params = {}
@@ -3536,11 +3567,13 @@ local function DrawInfoWindow()
             for _, c in pairs(infoData) do totalGil = totalGil + (c.gil or 0) end
             imgui.SameLine()
             imgui.Text('   Total gil: ' .. FormatNumber(totalGil))
+            info.theme.DrawOption()
+            imgui.SameLine()
+            info.aggro.DrawOption()
+            info.DrawJobHeader(d)
+            imgui.Separator()
             if (imgui.BeginTabBar('infotabs')) then
                 if (imgui.BeginTabItem('Status')) then
-                    info.theme.DrawOption()
-                    imgui.SameLine()
-                    info.aggro.DrawOption()
                     DrawStatus(d)
                     imgui.EndTabItem()
                 end
@@ -3556,14 +3589,17 @@ local function DrawInfoWindow()
                     imgui.EndTabItem()
                 end
                 if (imgui.BeginTabItem('Combat')) then
+                    info.DrawSkillsJob(d)
                     DrawSkillTable('combat', CombatSkills, d.combat, false)
                     imgui.EndTabItem()
                 end
                 if (imgui.BeginTabItem('Crafting')) then
+                    info.DrawSkillsJob(d)
                     DrawSkillTable('crafts', CraftSkills, d.crafts, true)
                     imgui.EndTabItem()
                 end
                 if (imgui.BeginTabItem('Magic')) then
+                    info.DrawSkillsJob(d)
                     DrawSkillTable('magic', MagicSkills, d.magic, false)
                     imgui.EndTabItem()
                 end
@@ -3623,6 +3659,9 @@ local function DrawInfoWindow()
                 imgui.EndTabBar()
             end
         else
+            info.theme.DrawOption()
+            imgui.SameLine()
+            info.aggro.DrawOption()
             imgui.Text('No data saved yet.')
         end
     end

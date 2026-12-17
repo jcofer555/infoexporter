@@ -12,13 +12,13 @@ An Ashita v4 addon for HorizonXI. It keeps a record of every character you log i
 
 The window starts hidden, with only a small **Show** button on screen. Click **Show** or type `/info` to open it.
 
-Use the **Character** box at the top to pick which saved character to look at. Total gil across all your characters is shown next to it.
+Use the **Character** box at the top to pick which saved character to look at. Total gil across all your characters is shown next to it. Under that, on every tab, are the Theme dropdown, the Aggro warning tint checkbox, and your job, level, EXP, TNL and EXP boost.
 
 | Tab | What it shows |
 |---|---|
-| Status | Job and level, stats from `/checkparam`, and the EXP boost (Dedication) tracker |
+| Status | Stats and resistances, plus details from `/checkparam` |
 | Jobs | The level of every job |
-| Combat / Magic / Crafting | Skill levels |
+| Combat / Magic / Crafting | Skill levels, with the job they were captured on |
 | Rank | Nation rank and fame |
 | Currencies | Every currency that isn't 0, with gil listed last |
 | Resets | Countdowns for Test Your Mite, Pulling the Strings, Pulling the Plug, Eco Warrior (with the nation rotation) and Highwind |
@@ -108,13 +108,13 @@ Metrics commands such as `/met reset` and `/met nano` still work. If the tab sho
 
 ## Color themes
 
-The **Theme** dropdown at the top of the Status tab recolors the Character Info window and its
+The **Theme** dropdown above the tabs recolors the Character Info window and its
 Show / Hide button. Choices: Default, Midnight, Crimson, Forest, Amethyst, Ocean, Gold, Slate and
 Light. Your pick is saved in `window_settings.lua`.
 
 ## Aggro warning tint
 
-Turn it on with the **Aggro warning tint** checkbox at the top of the Status tab (it's off by default and the setting is saved). While it's on:
+Turn it on with the **Aggro warning tint** checkbox above the tabs (it's off by default and the setting is saved). While it's on:
 
 - the screen gets a **light blue** tint when you're within 8 yalms of a monster that can aggro you by **sound**, and
 - a **light red** tint when you're within 15 yalms of one that can aggro you by **sight** (both at once shows both).
