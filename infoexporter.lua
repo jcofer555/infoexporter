@@ -1687,6 +1687,7 @@ local KeyItemNameOverride = {
     { 'cursed orb', 'temp' },
     { 'crimson orb', 'perm' },
     { 'boarding permit', 'perm' },
+    { 'clamming kit', 'temp' },
 }
 
 local function KeyItemIsTemp(id)
@@ -1695,6 +1696,7 @@ local function KeyItemIsTemp(id)
     local name = KeyItemName(id)
     if (name ~= nil) then
         local lower = name:lower()
+        if (lower:find('supplies%s*$')) then return true end -- conquest "... supplies" are temporary
         for _, p in ipairs(KeyItemNameOverride) do
             if (lower:find(p[1], 1, true)) then return p[2] == 'temp' end
         end
@@ -1834,6 +1836,9 @@ local function DrawKeyItems(d)
     end
     imgui.InputText('Search', kiSearch, 64)
     local filter = (kiSearch[1] or ''):lower()
+    local show = { info.kiShowMissing == true }
+    if (imgui.Checkbox('Also list key items I don\'t have (named by quests and missions)', show)) then info.kiShowMissing = show[1] end
+    if (imgui.IsItemHovered()) then imgui.SetTooltip('Adds a "Not owned" list at the bottom. Double-click any key item for its quests and missions.') end
 
     local temp, perm = {}, {}
     for _, id in ipairs(ki.ids) do
@@ -1850,6 +1855,11 @@ local function DrawKeyItems(d)
     table.sort(perm, ByName)
     DrawKeyItemSection('Temporary', temp, filter)
     DrawKeyItemSection('Permanent', perm, filter)
+
+    -- Key items you don't have yet that a quest or mission page names (search works here too).
+    if (info.kiShowMissing) then
+        DrawKeyItemSection('Not owned', info.guides.MissingKIs(d), filter)
+    end
 end
 -- ===== end Key Items tab =====
 
@@ -2009,7 +2019,7 @@ end
 
 local LogFilter = { quests = { status = 1, area = 1 }, missions = { status = 1, area = 1 } }
 local LogSearch = { quests = { '' }, missions = { '' } }
-local StatusOptions = { 'All', 'Current', 'Completed' }
+local StatusOptions = { 'All', 'Current', 'Completed', 'Not started' }
 
 local function DrawFilterCombo(label, options, current)
     local picked = current
@@ -2077,8 +2087,24 @@ local function CurrentMission(raw, area, hasDone)
     return v
 end
 
--- Returns the list of { name, done } for one area, following the Status filter (1 all, 2 current, 3 completed).
+-- Returns the list of { name, done } for one area, following the Status filter (1 all, 2 current,
+-- 3 completed, 4 not started).
 local function AreaEntries(kind, area, raw, status)
+    if (status == 4) then
+        -- Not started: every named entry that isn't current or completed and has a HorizonXI wiki
+        -- page (entries without one are from expansions that aren't on HorizonXI).
+        local inLog = {}
+        for _, en in ipairs(AreaEntries(kind, area, raw, 1)) do inLog[en.name] = true end
+        local out, seen = {}, {}
+        for _, n in pairs(logNames[kind][area.key] or {}) do
+            if (n ~= 'None' and not inLog[n] and not seen[n] and info.guides.Find(kind, area.key, n) ~= nil) then
+                seen[n] = true
+                out[#out + 1] = { name = n, done = false, notStarted = true }
+            end
+        end
+        table.sort(out, function(x, y) return x.name:lower() < y.name:lower() end)
+        return out
+    end
     local ids = {}
     local names = logNames[kind][area.key] or {}
     local prefix = (kind == 'quests') and 'Quest #' or 'Mission #'
@@ -2158,7 +2184,9 @@ local function DrawLog(d, kind, areas)
                     end
                     if (imgui.IsItemHovered()) then imgui.SetTooltip('Double-click for the walkthrough') end
                     imgui.SameLine()
-                    if (en.done) then
+                    if (en.notStarted) then
+                        imgui.TextDisabled('[Not started]')
+                    elseif (en.done) then
                         imgui.TextColored({ 0.4, 1.0, 0.4, 1.0 }, '[Completed]')
                     else
                         imgui.TextColored({ 1.0, 0.65, 0.1, 1.0 }, '[Current]')
@@ -2281,6 +2309,8 @@ info.guides = (function()
             for title, p in pairs(g.pages) do
                 for _, k in ipairs(p.k or {}) do
                     local key = SquashKI(k[1])
+                    G.kiNames = G.kiNames or {}
+                    G.kiNames[key] = G.kiNames[key] or (k[1]:gsub('%s*%b()%s*$', ''):gsub('^"(.*)"$', '%1'))
                     idx[key] = idx[key] or {}
                     table.insert(idx[key], { title = title, reward = k[2] == true })
                 end
@@ -2433,7 +2463,18 @@ info.guides = (function()
 
     return { OpenEntry = OpenEntry, DrawGuideWindow = DrawGuideWindow, DrawKIWindow = DrawKIWindow,
         OpenKI = function(name) G.ki = name end, TabFlags = TabFlags, TakeJump = TakeJump,
-        IsHighlighted = IsHighlighted, DoubleClickRow = DoubleClickRow, Has = function(name) return Load() and KIIndex()[SquashKI(name)] ~= nil end }
+        IsHighlighted = IsHighlighted, DoubleClickRow = DoubleClickRow, Find = Find,
+        Has = function(name) return Load() and KIIndex()[SquashKI(name)] ~= nil end,
+        -- Key items named by quest / mission pages that this character doesn't have (display names).
+        MissingKIs = function(d)
+            if (not Load()) then return {} end
+            local idx, have, out = KIIndex(), Owned(d), {}
+            for key, name in pairs(G.kiNames or {}) do
+                if (idx[key] ~= nil and not have[key]) then out[#out + 1] = name end
+            end
+            table.sort(out, function(x, y) return x:lower() < y:lower() end)
+            return out
+        end }
 end)()
 -- ===== end Quest / mission walkthroughs =====
 

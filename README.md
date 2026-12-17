@@ -109,6 +109,8 @@ Metrics commands such as `/met reset` and `/met nano` still work. If the tab sho
 ## Walkthroughs and key items
 
 - In the **Quests** and **Missions** tabs, double-click a quest or mission to open its walkthrough: start NPC, requirements, rewards and the steps, taken from the HorizonXI wiki (`log_guides.lua`, text under CC BY-SA 4.0). Any key items the page names are listed with **[You have it]** or **[Not owned]** (rewards are marked).
+- The **Status** filter in Quests / Missions has **Not started**: everything with a HorizonXI wiki page that isn't in your log yet. Search it and double-click for the walkthrough.
+- The **Key Items** tab has a checkbox to also list key items you don't have that a quest or mission names. Conquest "... supplies" key items and the clamming kit count as temporary.
 - In the **Key Items** tab, double-click a key item to see every quest and mission that names it, with Completed / Current / Not started. Click one to jump to it in the Quests or Missions tab (it's highlighted and its walkthrough opens).
 
 ## Color themes
