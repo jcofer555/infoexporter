@@ -26,6 +26,7 @@ Use the **Character** box at the top to pick which saved character to look at. T
 | Key Items | Temporary and permanent key items, with a search box |
 | Quests / Missions | Your quest and mission log by area, with a search box |
 | Items | Searches the bags of every saved character, like the Find addon (storage slips included) |
+| LFP | Builds a looking-for-party message from your jobs and sends it to the channels you pick (see below) |
 | Metrics | A full copy of the Metrics parser (see below) |
 
 The current character's data refreshes every 60 seconds while the window is open.
@@ -106,6 +107,17 @@ The Metrics tab runs the Metrics addon by Metra inside this window. You get its 
 
 Metrics commands such as `/met reset` and `/met nano` still work. If the tab shows an error, copy its text so it can be fixed.
 
+## LFP tab
+
+The LFP (looking for party) tab helps you advertise for a party:
+
+1. Tick the jobs to list. Only jobs you've unlocked are shown, with their real levels.
+2. Pick a message from the template list, or type your own. `{jobs}` becomes the jobs you ticked with their levels (for example `WAR75/NIN37`), and `{main}` becomes your current main job.
+3. Tick where to send it: Say, Party, Linkshell, Linkshell2, Shout, Yell or Tell. For Tell, type the player's name.
+4. Click **Send**. Each click sends the message once to each ticked channel. Nothing repeats or sends on a timer, so it stays within HorizonXI's rules against automation.
+
+To keep a setup, type a name and click **Save set**. Saved sets are kept per character, and you can load or delete them from the list.
+
 ## Saved files
 
 These files are saved in `config\addons\infoexporter\`:
@@ -119,6 +131,7 @@ These files are saved in `config\addons\infoexporter\`:
 | `window_settings.lua` | Character Info window position and size, and the Show button spot |
 | `tally_settings.lua` | Gil panel spots (full and small), and whether it's collapsed |
 | `bar_settings.lua` | Bottom bar position, size and visibility |
+| `lfp_settings.lua` | Saved LFP tab sets, per character |
 | `log_names.lua` (optional) | Quest and mission names |
 
 Metrics settings are stored in Ashita's per-character settings folders under `config\addons\infoexporter\`.

@@ -2529,6 +2529,228 @@ return { Draw = DrawItems, SetSearch = ItemsSetSearch, OnLoad = ItemsOnLoad, OnP
 end)()
 -- ===== end Items tab =====
 
+-- ===== Looking for Party tab =====
+-- Builds a "looking for party" message from the jobs you pick (with their real levels) and sends it
+-- to the chat channels you tick. A message is only ever sent when you click Send: there is no
+-- auto-repeat or timer, so it stays within HorizonXI's rules against automation. Saved sets are kept
+-- per character in lfp_settings.lua. Kept inside one table (not new locals) because the main chunk
+-- is close to Lua's 200 local limit.
+info.lfp = (function()
+local LFP_FILE = infoDir .. '\\lfp_settings.lua'
+
+-- Common messages. {jobs} becomes the picked jobs with levels (e.g. WAR75/NIN37), {main} your current main job.
+local TEMPLATES = {
+    '{jobs} LFP',
+    '{jobs} looking for party, can join now',
+    '{jobs} LFG for exp party, ready to go',
+    'LFP {jobs}, send me a /tell!',
+    '{jobs} LFG for missions / quests / NMs',
+    '{jobs} LFG, can travel to you',
+    'Hi! {jobs} here, do you have room in your party?',
+    'Hello, do you need a {main}? Can join right away',
+}
+
+-- { label, command, key }
+local CHANNELS = {
+    { 'Say', '/s', 'say' }, { 'Party', '/p', 'party' }, { 'Linkshell', '/l', 'ls' },
+    { 'Linkshell2', '/l2', 'ls2' }, { 'Shout', '/sh', 'shout' }, { 'Yell', '/yell', 'yell' },
+    { 'Tell', '/t', 'tell' },
+}
+
+local S = {
+    loaded = false, all = {},
+    jobs = {},                -- [jobId] = true
+    channels = {},            -- [key] = true
+    template = 1,
+    message = { TEMPLATES[1] },
+    tellTarget = { '' },
+    setName = { '' },
+    lastSend = -100,
+    status = nil,
+}
+
+local function CharName()
+    local nm = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (nm == nil or nm == '') then return nil end
+    return nm
+end
+
+local function Load()
+    S.loaded = true
+    local saved = ReadInfo(LFP_FILE)
+    S.all = (type(saved) == 'table') and saved or {}
+end
+
+local function Save()
+    ashita.fs.create_dir(infoDir)
+    local f = io.open(LFP_FILE, 'w')
+    if (not f) then S.status = 'Could not save lfp_settings.lua'; return end
+    f:write('return ' .. Serialize(S.all))
+    f:close()
+end
+
+local function CharSets(name)
+    S.all[name] = S.all[name] or {}
+    S.all[name].sets = S.all[name].sets or {}
+    return S.all[name].sets
+end
+
+local function Levels()
+    local player = AshitaCore:GetMemoryManager():GetPlayer()
+    local out = {}
+    for id in pairs(JobNames) do
+        local ok, lv = pcall(function() return player:GetJobLevel(id) end)
+        out[id] = (ok and tonumber(lv)) or 0
+    end
+    return out, player:GetMainJob()
+end
+
+local function BuildMessage(levels, mainId)
+    local parts = {}
+    for _, id in ipairs(SortedKeys(JobNames)) do
+        if (S.jobs[id] and (levels[id] or 0) > 0) then parts[#parts + 1] = JobNames[id] .. tostring(levels[id]) end
+    end
+    local jobs = table.concat(parts, '/')
+    local main = (JobNames[mainId] or '?') .. tostring(levels[mainId] or '')
+    local msg = S.message[1]:gsub('{jobs}', function() return jobs end):gsub('{main}', function() return main end)
+    return msg, #parts
+end
+
+local function Send(msg)
+    if (os.clock() - S.lastSend < 3) then S.status = 'Wait a moment before sending again.'; return end
+    if (msg == '') then S.status = 'The message is empty.'; return end
+    local sent, tellErr = {}, false
+    for _, c in ipairs(CHANNELS) do
+        if (S.channels[c[3]]) then
+            if (c[3] == 'tell') then
+                local who = S.tellTarget[1]:gsub('%s', '')
+                if (who == '') then
+                    tellErr = true
+                else
+                    AshitaCore:GetChatManager():QueueCommand(1, '/t ' .. who .. ' ' .. msg)
+                    sent[#sent + 1] = 'Tell ' .. who
+                end
+            else
+                AshitaCore:GetChatManager():QueueCommand(1, c[2] .. ' ' .. msg)
+                sent[#sent + 1] = c[1]
+            end
+        end
+    end
+    if (#sent > 0) then
+        S.lastSend = os.clock()
+        S.status = 'Sent to ' .. table.concat(sent, ', ') .. ' at ' .. os.date('%H:%M:%S')
+        if (tellErr) then S.status = S.status .. ' (no tell: type a name to send it to)' end
+    else
+        S.status = tellErr and 'Type a name to send the tell to.' or 'Tick at least one channel.'
+    end
+end
+
+local function ApplySet(set)
+    S.jobs, S.channels = {}, {}
+    for _, id in ipairs(set.jobs or {}) do S.jobs[id] = true end
+    for _, k in ipairs(set.channels or {}) do S.channels[k] = true end
+    S.message[1] = set.message or TEMPLATES[1]
+    S.tellTarget[1] = set.tellTarget or ''
+    S.template = 0
+end
+
+local function MakeSet()
+    local set = { jobs = {}, channels = {}, message = S.message[1], tellTarget = S.tellTarget[1] }
+    for _, id in ipairs(SortedKeys(JobNames)) do if (S.jobs[id]) then set.jobs[#set.jobs + 1] = id end end
+    for _, c in ipairs(CHANNELS) do if (S.channels[c[3]]) then set.channels[#set.channels + 1] = c[3] end end
+    return set
+end
+
+local function Draw()
+    if (not S.loaded) then Load() end
+    local name = CharName()
+    if (name == nil) then imgui.Text('Log in to use this tab.'); return end
+    local levels, mainId = Levels()
+
+    imgui.Text('Jobs (' .. name .. ')')
+    imgui.Separator()
+    local col = 0
+    for _, id in ipairs(SortedKeys(JobNames)) do
+        local lv = levels[id] or 0
+        if (lv > 0) then
+            if (col > 0) then imgui.SameLine(col * 110) end
+            local v = { S.jobs[id] == true }
+            if (imgui.Checkbox(string.format('%s %d##lfpjob%d', JobNames[id], lv, id), v)) then S.jobs[id] = v[1] or nil end
+            col = (col + 1) % 5
+        end
+    end
+
+    imgui.Spacing()
+    imgui.Text('Message')
+    imgui.Separator()
+    imgui.SetNextItemWidth(360)
+    if (imgui.BeginCombo('Template##lfp', TEMPLATES[S.template] or 'Custom')) then
+        for i, t in ipairs(TEMPLATES) do
+            if (imgui.Selectable(t .. '##lfptpl' .. i, i == S.template)) then S.template = i; S.message[1] = t end
+        end
+        imgui.EndCombo()
+    end
+    imgui.SetNextItemWidth(360)
+    if (imgui.InputText('Text##lfpmsg', S.message, 256)) then S.template = 0 end
+    imgui.TextDisabled('{jobs} = picked jobs with levels, {main} = your main job')
+    local msg, njobs = BuildMessage(levels, mainId)
+    imgui.TextWrapped('Preview: ' .. msg)
+    if (njobs == 0 and S.message[1]:find('{jobs}', 1, true)) then imgui.TextDisabled('Pick at least one job above.') end
+
+    imgui.Spacing()
+    imgui.Text('Send to')
+    imgui.Separator()
+    for i, c in ipairs(CHANNELS) do
+        if (i > 1) then imgui.SameLine() end
+        local v = { S.channels[c[3]] == true }
+        if (imgui.Checkbox(c[1] .. '##lfpch', v)) then S.channels[c[3]] = v[1] or nil end
+    end
+    if (S.channels.tell) then
+        imgui.SetNextItemWidth(200)
+        imgui.InputText('Tell name##lfptell', S.tellTarget, 32)
+    end
+    if (imgui.Button('Send##lfp')) then Send(msg) end
+    imgui.SameLine()
+    imgui.TextDisabled('Sends once per click, to each ticked channel.')
+    if (S.status) then imgui.Text(S.status) end
+
+    imgui.Spacing()
+    imgui.Text('Saved sets')
+    imgui.Separator()
+    imgui.SetNextItemWidth(200)
+    imgui.InputText('##lfpsetname', S.setName, 48)
+    imgui.SameLine()
+    if (imgui.Button('Save set##lfp')) then
+        local sn = S.setName[1]:gsub('^%s+', ''):gsub('%s+$', '')
+        if (sn == '') then
+            S.status = 'Type a name for the set first.'
+        else
+            CharSets(name)[sn] = MakeSet()
+            Save()
+            S.status = 'Saved set "' .. sn .. '".'
+        end
+    end
+    local sets = CharSets(name)
+    local removeName = nil
+    for _, sn in ipairs(SortedKeys(sets)) do
+        if (imgui.Button('Load##lfpload' .. sn)) then ApplySet(sets[sn]); S.setName[1] = sn; S.status = 'Loaded set "' .. sn .. '".' end
+        imgui.SameLine()
+        if (imgui.Button('Delete##lfpdel' .. sn)) then removeName = sn end
+        imgui.SameLine()
+        imgui.Text(sn)
+    end
+    if (removeName) then
+        sets[removeName] = nil
+        Save()
+        S.status = 'Deleted set "' .. removeName .. '".'
+    end
+    if (next(sets) == nil) then imgui.TextDisabled('No saved sets yet. Pick jobs, a message and channels, name it and click Save set.') end
+end
+
+return { Draw = Draw }
+end)()
+-- ===== end Looking for Party tab =====
+
 -- The Character Info window's spot and size and the Show button's spot are saved to
 -- window_settings.lua so they survive an addon reload. Kept in the `info` table (not new locals)
 -- because the main chunk is close to Lua's 200 local limit.
@@ -2764,6 +2986,10 @@ local function DrawInfoWindow()
                 end
                 if (itemsOpen) then
                     Items.Draw()
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('LFP')) then
+                    info.lfp.Draw()
                     imgui.EndTabItem()
                 end
                 if (imgui.BeginTabItem('Metrics')) then
