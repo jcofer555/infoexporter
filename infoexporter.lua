@@ -2555,7 +2555,7 @@ local TEMPLATES = {
 -- '__separator' in lfp_settings.lua.
 local SEPARATORS = {
     { 'Slash  (NIN28/THF16)', '/' }, { 'Space  (NIN28 THF16)', ' ' }, { 'Dash  (NIN28-THF16)', '-' },
-    { 'Comma + or  (NIN28 or THF16 / NIN28, THF16, or WAR75)', ', ', true }, { 'Spaced slash  (NIN28 / THF16)', ' / ' },
+    { 'Comma + or  (NIN28, THF16, or WAR75)', ', ', true }, { 'Spaced slash  (NIN28 / THF16)', ' / ' },
 }
 
 -- { label, command, key }
