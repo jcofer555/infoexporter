@@ -422,9 +422,13 @@ end
 -- The client never stores fame as a number; the only way to read it is the fame-checker NPC in
 -- each city, whose dialogue changes with your level. This watches chat while you talk to them
 -- and records the level that matches what they said.
+-- Labels note which other areas each fame covers (HorizonXI wiki, Reputation page): San d'Oria and
+-- Bastok fame both feed Selbina/Rabao (one shared fame), Windurst fame equals Mhaura and Kazham,
+-- Jeuno is about the average of the three nations, and Norg is Tenshodo fame only.
 local FameRegions = {
-    sandoria = 'San d\'Oria', bastok = 'Bastok', windurst = 'Windurst',
-    jeuno = 'Jeuno', norg = 'Norg (Tenshodo)',
+    sandoria = 'San d\'Oria (also Selbina, Rabao)', bastok = 'Bastok (also Selbina, Rabao)',
+    windurst = 'Windurst (also Mhaura, Kazham)', jeuno = 'Jeuno (avg of the 3 nations)',
+    norg = 'Norg (Tenshodo)',
 }
 local FameOrder = { 'sandoria', 'bastok', 'windurst', 'jeuno', 'norg' }
 
