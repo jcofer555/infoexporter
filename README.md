@@ -69,7 +69,7 @@ This panel is always on screen and is drawn behind other windows. It shows:
 Click **Gil panel options** above the tabs (or type `/info gil options`) to choose what shows under Gil and Total gil:
 
 - turn each item row on or off, and hide it when you have none;
-- pick the jobs it shows for (none picked = every job), with **Also show rows picked for my sub job**;
+- pick the main jobs it shows for (none picked = every job), and the sub jobs that can actually use it (Shihei and Shinobi-Tabi: NIN). Those sub jobs count only with **Also show rows my sub job can use** on;
 - set the counts where the text changes color (low / middle / high) and the three colors;
 - set the text size for the whole panel or for one row;
 - add any item by its exact in-game name. Settings are saved in `tally_items.lua`.

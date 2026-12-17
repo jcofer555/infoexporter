@@ -4532,12 +4532,13 @@ info.tallycfg = (function()
     -- scheme: default color steps. red below t1, orange below t2, green from t2 up.
     local SCHEMES = { stock = { 3, 8 }, tool = { 6, 21 }, scroll = { 1, 1 }, ring = { 1, 2 } }
     -- kind: id = counted by item id (TallyItems), charged = CHARGE_ITEMS, ring = RINGS, name = by item name.
-    -- food = true keeps the row at the bottom of the panel.
+    -- food = true keeps the row at the bottom of the panel. subJobs: sub jobs that make the item
+    -- usable (Shihei / Shinobi-Tabi for Utsusemi / Tonko as /NIN); most items only matter for the main job.
     local BUILTIN = {
         { key = 'silentoil',      label = 'Silent Oil',      kind = 'id',      scheme = 'stock' },
         { key = 'prismpowder',    label = 'Prism Powder',    kind = 'id',      scheme = 'stock' },
-        { key = 'shihei',         label = 'Shihei',          kind = 'id',      scheme = 'tool' },
-        { key = 'shinobitabi',    label = 'Shinobi-Tabi',    kind = 'id',      scheme = 'tool' },
+        { key = 'shihei',         label = 'Shihei',          kind = 'id',      scheme = 'tool', subJobs = { 13 } },
+        { key = 'shinobitabi',    label = 'Shinobi-Tabi',    kind = 'id',      scheme = 'tool', subJobs = { 13 } },
         { key = 'instantwarp',    label = 'Instant Warp',    kind = 'id',      scheme = 'scroll', suffix = '/1' },
         { key = 'instantreraise', label = 'Instant Reraise', kind = 'id',      scheme = 'scroll', suffix = '/1' },
         { key = 'warpcudgel',     label = 'Warp Cudgel',     kind = 'charged', scheme = 'stock' },
@@ -4560,9 +4561,10 @@ info.tallycfg = (function()
     local function Copy(c) return { c[1], c[2], c[3], c[4] } end
     local function Default(def)
         local t = SCHEMES[def.scheme] or SCHEMES.stock
-        local jobs = {}
+        local jobs, subJobs = {}, {}
         for _, j in ipairs(def.jobs or {}) do jobs[j] = true end
-        return { on = true, jobs = jobs, t1 = t[1], t2 = t[2], c1 = Copy(RED), c2 = Copy(ORANGE), c3 = Copy(GREEN),
+        for _, j in ipairs(def.subJobs or {}) do subJobs[j] = true end
+        return { on = true, jobs = jobs, subJobs = subJobs, t1 = t[1], t2 = t[2], c1 = Copy(RED), c2 = Copy(ORANGE), c3 = Copy(GREEN),
             size = 0, hideNone = def.hideNone == true }
     end
 
@@ -4609,11 +4611,12 @@ info.tallycfg = (function()
         return c
     end
 
-    -- Does this row show for the current jobs? No job ticked = every job.
+    -- Does this row show for the current jobs? No main job ticked = every job. With the sub job
+    -- option on, it also shows when your sub job is one ticked under "sub jobs that can use it".
     local function ForJobs(c, mainId, subId)
         if (next(c.jobs or {}) == nil) then return true end
         if (c.jobs[mainId]) then return true end
-        if (S.includeSub and subId ~= nil and subId > 0 and c.jobs[subId]) then return true end
+        if (S.includeSub and subId ~= nil and subId > 0 and (c.subJobs or {})[subId]) then return true end
         return false
     end
 
@@ -4638,22 +4641,33 @@ info.tallycfg = (function()
 
     local function Open() W.open = true end
 
-    local function JobGrid(c, key)
-        local all = { next(c.jobs) == nil }
-        if (imgui.Checkbox('All jobs##ja' .. key, all)) then
-            if (all[1]) then c.jobs = {} end
-            Save()
-        end
-        if (imgui.IsItemHovered()) then imgui.SetTooltip('Untick to pick jobs. With none picked the row shows on every job.') end
+    local function Grid(set, tag)
         local ids = SortedKeys(JobNames)
         table.sort(ids, function(x, y) return JobNames[x] < JobNames[y] end)
         for i, id in ipairs(ids) do
             if ((i - 1) % 8 ~= 0) then imgui.SameLine(((i - 1) % 8) * 62 + 8) end
-            local v = { c.jobs[id] == true }
-            if (imgui.Checkbox(JobNames[id] .. '##j' .. key .. id, v)) then
-                c.jobs[id] = v[1] or nil
+            local v = { set[id] == true }
+            if (imgui.Checkbox(JobNames[id] .. '##' .. tag .. id, v)) then
+                set[id] = v[1] or nil
                 Save()
             end
+        end
+    end
+    local function JobGrid(c, key)
+        imgui.Text('Main jobs')
+        imgui.SameLine()
+        local all = { next(c.jobs) == nil and not c.pickJobs }
+        if (imgui.Checkbox('All jobs##ja' .. key, all)) then
+            if (all[1]) then c.jobs, c.pickJobs = {}, nil else c.pickJobs = true end
+            Save()
+        end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Untick to pick jobs. With none picked the row shows on every job.') end
+        if (not all[1]) then Grid(c.jobs, 'j' .. key) end
+        if (next(c.jobs) ~= nil) then
+            c.subJobs = c.subJobs or {}
+            imgui.Text('Sub jobs that can use it')
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('Used when "Also show rows for my sub job" is on, e.g. Shihei for /NIN (Utsusemi).') end
+            Grid(c.subJobs, 's' .. key)
         end
     end
 
@@ -4708,7 +4722,8 @@ info.tallycfg = (function()
         if (imgui.Begin('Gil panel options##tallycfg', open)) then
             local ok, err = pcall(function()
                 local v = { S.includeSub == true }
-                if (imgui.Checkbox('Also show rows picked for my sub job', v)) then S.includeSub = v[1]; Save() end
+                if (imgui.Checkbox('Also show rows my sub job can use', v)) then S.includeSub = v[1]; Save() end
+                if (imgui.IsItemHovered()) then imgui.SetTooltip('Most items only matter for your main job. Each row lists the sub jobs that make it usable (Shihei and Shinobi-Tabi: NIN).') end
                 imgui.PushItemWidth(160)
                 local sz = { S.size or 1 }
                 if (imgui.SliderFloat('Panel text size', sz, 0.6, 2.5, '%.2f')) then S.size = sz[1]; Save() end
