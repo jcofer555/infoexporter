@@ -4,7 +4,7 @@ An Ashita v4 addon for HorizonXI. It keeps a record of every character you log i
 
 ## Install
 
-1. Copy this whole repo into `addons\infoexporter\`, so you have `addons\infoexporter\infoexporter.lua`, `slips.lua`, `exp_camps.lua` and the `metrics\` folder side by side.
+1. Copy this whole repo into `addons\infoexporter\`, so you have `addons\infoexporter\infoexporter.lua`, `slips.lua`, `exp_camps.lua`, `aggro_mobs.lua` and the `metrics\` folder side by side.
 2. Optional: put `log_names.lua` next to it, or in `config\addons\infoexporter\`. It holds the quest and mission names shown on the Quests and Missions tabs.
 3. In game, type `/addon load infoexporter`.
 
@@ -106,6 +106,15 @@ The Metrics tab runs the Metrics addon by Metra inside this window. You get its 
 
 Metrics commands such as `/met reset` and `/met nano` still work. If the tab shows an error, copy its text so it can be fixed.
 
+## Aggro warning tint
+
+Turn it on with the **Aggro warning tint** checkbox at the top of the Status tab (it's off by default and the setting is saved). While it's on:
+
+- the screen gets a **light blue** tint when you're within 8 yalms of a monster that can aggro you by **sound**, and
+- a **light red** tint when you're within 15 yalms of one that can aggro you by **sight** (both at once shows both).
+
+It only counts monsters that would aggro you: aggressive ones that aren't Too Weak for your level (everything counts while you're resting). Sneak cancels the blue tint and Invisible the red one, except for true-hearing / true-sight monsters. The monster data (`aggro_mobs.lua`) is built from the HorizonXI wiki bestiary. It doesn't check which way a monster is facing or whether a wall is in the way, so treat it as a heads-up.
+
 ## LFP tab
 
 The LFP (looking for party) tab helps you advertise for a party:
@@ -138,4 +147,4 @@ Metrics settings are stored in Ashita's per-character settings folders under `co
 ## Requirements
 
 - Ashita v4 (HorizonXI)
-- Nothing else. InfoExporter doesn't need any other addon: the storage slip list (`slips.lua`), the EXP camp list (`exp_camps.lua`) and the Metrics code (`metrics\`) ship in its own folder. Keep the whole `addons\infoexporter\` folder together.
+- Nothing else. InfoExporter doesn't need any other addon: the storage slip list (`slips.lua`), the EXP camp list (`exp_camps.lua`), the aggro monster list (`aggro_mobs.lua`) and the Metrics code (`metrics\`) ship in its own folder. Keep the whole `addons\infoexporter\` folder together.

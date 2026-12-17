@@ -3118,6 +3118,127 @@ return { Draw = Draw }
 end)()
 -- ===== end Exp Camps tab =====
 
+-- ===== Aggro warning tint =====
+-- Optional (Status tab checkbox, saved in window_settings.lua as aggroTint). Tints the screen
+-- light blue while you're within 8 yalms of a monster that can aggro you by sound, and light red
+-- within 15 yalms of one that can aggro you by sight (both = both tints). Which monsters aggro and
+-- how comes from aggro_mobs.lua (built from the HorizonXI wiki bestiary). Simplified on purpose:
+-- sight is treated as a full circle (no facing check) and walls are ignored.
+info.aggro = (function()
+local A = { data = nil, lastScan = -1, sound = false, sight = false, zoneId = nil, zoneName = nil }
+local SOUND_RANGE, SIGHT_RANGE = 8, 15
+local BUFF_INVISIBLE, BUFF_SNEAK = 69, 71
+
+local function Load()
+    A.data = {}
+    local paths = {}
+    if (addon ~= nil and type(addon.path) == 'string') then paths[#paths + 1] = addon.path .. 'aggro_mobs.lua' end
+    paths[#paths + 1] = AshitaCore:GetInstallPath() .. 'addons\\infoexporter\\aggro_mobs.lua'
+    for _, p in ipairs(paths) do
+        local chunk = loadfile(p)
+        if (chunk ~= nil) then
+            local ok, t = pcall(chunk)
+            if (ok and type(t) == 'table') then A.data = t; return end
+        end
+    end
+end
+
+local function Enabled()
+    return info.windowSettings ~= nil and info.windowSettings.aggroTint == true
+end
+
+-- Levels below you where a monster becomes "Too Weak" (no aggro): 7 at level 1, 20 at level 75.
+local function TooWeakGap(lvl)
+    return math.floor(7 + (math.max(lvl, 1) - 1) * 13 / 74 + 0.5)
+end
+
+-- The wiki row for this monster in this zone (or its first row if the zone isn't listed).
+local function Row(name, zoneName)
+    local rows = A.data[name:lower()]
+    if (rows == nil) then return nil end
+    for _, r in ipairs(rows) do
+        if (r[1] == zoneName) then return r end
+    end
+    return rows[1]
+end
+
+local function Scan()
+    A.sound, A.sight = false, false
+    local mem = AshitaCore:GetMemoryManager()
+    local player = mem:GetPlayer()
+    local ent = mem:GetEntity()
+    local party = mem:GetParty()
+    local myLvl = player:GetMainJobLevel()
+    if (myLvl == nil or myLvl == 0) then return end
+
+    local zoneId = party:GetMemberZone(0)
+    if (zoneId ~= A.zoneId) then
+        A.zoneId = zoneId
+        A.zoneName = AshitaCore:GetResourceManager():GetString('zones.names', zoneId)
+    end
+
+    -- Sneak stops normal sound aggro, Invisible stops normal sight aggro.
+    local sneak, invis = false, false
+    for _, b in pairs(player:GetBuffs()) do
+        if (b == BUFF_SNEAK) then sneak = true elseif (b == BUFF_INVISIBLE) then invis = true end
+    end
+    -- Resting (status 33) makes even Too Weak monsters aggro.
+    local myIndex = party:GetMemberTargetIndex(0)
+    local resting = (ent:GetStatus(myIndex) == 33)
+    local minLvl = resting and 0 or (myLvl - TooWeakGap(myLvl) + 1)
+
+    for i = 1, 1023 do
+        if (ent:GetRawEntity(i) ~= nil and bit.band(ent:GetSpawnFlags(i), 0x10) ~= 0
+            and bit.band(ent:GetRenderFlags0(i), 0x200) ~= 0 and ent:GetHPPercent(i) > 0
+            and ent:GetClaimStatus(i) == 0) then
+            local dist = math.sqrt(ent:GetDistance(i))
+            if (dist <= SIGHT_RANGE) then
+                local r = Row(ent:GetName(i) or '', A.zoneName)
+                if (r ~= nil and r[3] >= minLvl) then
+                    local f = r[4]
+                    if (dist <= SOUND_RANGE and f:find('h', 1, true) and (not sneak or f:find('u', 1, true))) then A.sound = true end
+                    if (f:find('s', 1, true) and (not invis or f:find('t', 1, true))) then A.sight = true end
+                end
+            end
+        end
+        if (A.sound and A.sight) then break end
+    end
+end
+
+local function Present()
+    if (not Enabled()) then return end
+    local now = os.clock()
+    if (now - A.lastScan >= 0.25) then
+        A.lastScan = now
+        if (A.data == nil) then Load() end
+        local ok = pcall(Scan)
+        if (not ok) then A.sound, A.sight = false, false end
+    end
+    if (not (A.sound or A.sight)) then return end
+    local io = imgui.GetIO()
+    local w, h = io.DisplaySize.x, io.DisplaySize.y
+    local dl = imgui.GetBackgroundDrawList()
+    if (A.sound) then dl:AddRectFilled({ 0, 0 }, { w, h }, imgui.GetColorU32({ 0.3, 0.55, 1.0, 0.14 })) end
+    if (A.sight) then dl:AddRectFilled({ 0, 0 }, { w, h }, imgui.GetColorU32({ 1.0, 0.3, 0.3, 0.14 })) end
+end
+
+-- Checkbox for the Status tab.
+local function DrawOption()
+    local v = { Enabled() }
+    if (imgui.Checkbox('Aggro warning tint##aggro', v)) then
+        info.windowSettings = info.windowSettings or {}
+        info.windowSettings.aggroTint = v[1] or nil
+        info.SaveWindowSettings()
+    end
+    if (imgui.IsItemHovered()) then
+        imgui.SetTooltip('Light blue tint: within 8 yalms of a monster that aggros you by sound.\nLight red tint: within 15 yalms of one that aggros you by sight.\nUses the HorizonXI wiki bestiary. Ignores facing and walls.')
+    end
+end
+
+return { Present = Present, DrawOption = DrawOption }
+end)()
+-- ===== end Aggro warning tint =====
+
 -- The Character Info window's spot and size and the Show button's spot are saved to
 -- window_settings.lua so they survive an addon reload. Kept in the `info` table (not new locals)
 -- because the main chunk is close to Lua's 200 local limit.
@@ -3288,6 +3409,7 @@ local function DrawInfoWindow()
             imgui.Text('   Total gil: ' .. FormatNumber(totalGil))
             if (imgui.BeginTabBar('infotabs')) then
                 if (imgui.BeginTabItem('Status')) then
+                    info.aggro.DrawOption()
                     DrawStatus(d)
                     imgui.EndTabItem()
                 end
@@ -4302,6 +4424,7 @@ ashita.events.register('d3d_present', 'infoexporter_present_cb', DrawInfoWindow)
 ashita.events.register('d3d_present', 'infoexporter_expbuff_cb', CheckDedicationBuff)
 ashita.events.register('d3d_present', 'infoexporter_bar_cb', DrawBar)
 ashita.events.register('d3d_present', 'infoexporter_tally_cb', DrawTallyWindow)
+ashita.events.register('d3d_present', 'infoexporter_aggro_cb', function() info.aggro.Present() end)
 ashita.events.register('packet_in', 'infoexporter_expboost_cb', OnExpBoostPacket)
 ashita.events.register('packet_in', 'infoexporter_packet_cb', OnCurrencyPacket)
 ashita.events.register('packet_in', 'infoexporter_conquest_cb', OnConquestPacket)
