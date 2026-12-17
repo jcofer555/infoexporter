@@ -2538,7 +2538,8 @@ end)()
 info.lfp = (function()
 local LFP_FILE = infoDir .. '\\lfp_settings.lua'
 
--- Common messages. {jobs} becomes the picked jobs with levels (e.g. WAR75/NIN37), {main} your current main job.
+-- Default common messages (you can add, edit and remove your own in the tab; those are saved
+-- under '__templates' in lfp_settings.lua). {jobs} becomes the picked jobs with levels (e.g. WAR75/NIN37), {main} your current main job.
 local TEMPLATES = {
     '{jobs} LFP',
     '{jobs} looking for party, can join now',
@@ -2587,6 +2588,21 @@ local function Save()
     if (not f) then S.status = 'Could not save lfp_settings.lua'; return end
     f:write('return ' .. Serialize(S.all))
     f:close()
+end
+
+-- The template list in use: your saved list, or a copy of the defaults.
+local function Templates()
+    if (type(S.all.__templates) ~= 'table') then
+        local t = {}
+        for i, v in ipairs(TEMPLATES) do t[i] = v end
+        return t, false
+    end
+    return S.all.__templates, true
+end
+
+local function SetTemplates(t)
+    S.all.__templates = t
+    Save()
 end
 
 local function CharSets(name)
@@ -2652,6 +2668,7 @@ local function ApplySet(set)
     S.message[1] = set.message or TEMPLATES[1]
     S.tellTarget[1] = set.tellTarget or ''
     S.template = 0
+    for i, t in ipairs((Templates())) do if (t == S.message[1]) then S.template = i end end
 end
 
 local function MakeSet()
@@ -2683,15 +2700,56 @@ local function Draw()
     imgui.Spacing()
     imgui.Text('Message')
     imgui.Separator()
+    local tpls = Templates()
+    if (S.template > #tpls) then S.template = 0 end
     imgui.SetNextItemWidth(360)
-    if (imgui.BeginCombo('Template##lfp', TEMPLATES[S.template] or 'Custom')) then
-        for i, t in ipairs(TEMPLATES) do
+    if (imgui.BeginCombo('Template##lfp', tpls[S.template] or 'Custom')) then
+        for i, t in ipairs(tpls) do
             if (imgui.Selectable(t .. '##lfptpl' .. i, i == S.template)) then S.template = i; S.message[1] = t end
         end
         imgui.EndCombo()
     end
     imgui.SetNextItemWidth(360)
-    if (imgui.InputText('Text##lfpmsg', S.message, 256)) then S.template = 0 end
+    imgui.InputText('Text##lfpmsg', S.message, 256)
+    -- Template editing: add the text as a new template, overwrite the picked one, or remove it.
+    if (imgui.Button('Add as template##lfp')) then
+        local txt = S.message[1]
+        if (txt:gsub('%s', '') == '') then
+            S.status = 'Type the template text first.'
+        else
+            local t = Templates()
+            t[#t + 1] = txt
+            SetTemplates(t)
+            S.template = #t
+            S.status = 'Template added.'
+        end
+    end
+    if (S.template > 0) then
+        imgui.SameLine()
+        if (imgui.Button('Save changes to template##lfp')) then
+            local t = Templates()
+            t[S.template] = S.message[1]
+            SetTemplates(t)
+            S.status = 'Template updated.'
+        end
+        imgui.SameLine()
+        if (imgui.Button('Remove template##lfp')) then
+            local t = Templates()
+            table.remove(t, S.template)
+            SetTemplates(t)
+            S.template = 0
+            S.status = 'Template removed.'
+        end
+    end
+    local _, custom = Templates()
+    if (custom) then
+        imgui.SameLine()
+        if (imgui.Button('Reset templates##lfp')) then
+            SetTemplates(nil)
+            S.template = 0
+            S.status = 'Templates reset to the defaults.'
+        end
+    end
     imgui.TextDisabled('{jobs} = picked jobs with levels, {main} = your main job')
     local msg, njobs = BuildMessage(levels, mainId)
     imgui.TextWrapped('Preview: ' .. msg)
