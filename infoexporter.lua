@@ -2860,7 +2860,7 @@ end)()
 -- Lists EXP camps from the HorizonXI wiki (https://horizonffxi.wiki/EXP_Camps). The data lives in
 -- exp_camps.lua next to this file (loaded on first use). Kept in the `info` table, not a new local.
 info.expcamps = (function()
-local C = { data = nil, err = nil, section = 0, zone = nil, zones = nil, search = { '' }, myLevel = { false } }
+local C = { data = nil, err = nil, section = 0, zone = nil, zones = nil, search = { '' }, range = { '' }, myLevel = { false } }
 
 local function Load()
     local paths = {}
@@ -2901,8 +2901,27 @@ local function Zones()
     return list
 end
 
-local function Matches(row, q, lvl)
+-- Typed level range: "30-35" or a single level "30". Returns lo, hi or nil when empty/invalid.
+local function TypedRange()
+    local t = C.range[1]
+    local a, b = t:match('^%s*(%d+)%s*%-%s*(%d+)%s*$')
+    if (a) then
+        a, b = tonumber(a), tonumber(b)
+        if (a > b) then a, b = b, a end
+        return a, b
+    end
+    a = t:match('^%s*(%d+)%s*$')
+    if (a) then return tonumber(a), tonumber(a) end
+    return nil
+end
+
+local function Matches(row, q, lvl, rlo, rhi)
     if (C.zone and row.zone ~= C.zone) then return false end
+    if (rlo) then
+        -- keep camps whose level range overlaps the typed range
+        local lo, hi = LevelRange(row.level)
+        if (lo == nil or lo > rhi or hi < rlo) then return false end
+    end
     if (lvl) then
         local lo, hi = LevelRange(row.level)
         if (lo == nil or lvl < lo or lvl > hi) then return false end
@@ -2944,6 +2963,12 @@ local function Draw()
     local player = AshitaCore:GetMemoryManager():GetPlayer()
     local mainId = player:GetMainJob()
     local mainLvl = player:GetMainJobLevel()
+    imgui.SetNextItemWidth(80)
+    imgui.InputText('Level range##camps', C.range, 16)
+    if (C.range[1]:gsub('%s', '') ~= '' and TypedRange() == nil) then
+        imgui.SameLine(); imgui.TextDisabled('(type like 30-35 or 30)')
+    end
+    imgui.SameLine()
     imgui.Checkbox(string.format('Only camps for my level (%s %d)##camps', JobNames[mainId] or '?', mainLvl or 0), C.myLevel)
 
     if (C.section > 0 and sections[C.section] and (sections[C.section].intro or '') ~= '') then
@@ -2954,6 +2979,7 @@ local function Draw()
 
     local q = C.search[1]:lower()
     local lvl = C.myLevel[1] and tonumber(mainLvl) or nil
+    local rlo, rhi = TypedRange()
     local flags = bit.bor(ImGuiTableFlags_ScrollY, ImGuiTableFlags_RowBg, ImGuiTableFlags_Borders, ImGuiTableFlags_Resizable)
     local shown = 0
     if (imgui.BeginTable('##expcamps', 5, flags, { 0, -22 })) then
@@ -2968,7 +2994,7 @@ local function Draw()
             if (C.section == 0 or C.section == i) then
                 local header = false
                 for _, row in ipairs(s.rows or {}) do
-                    if (Matches(row, q, lvl)) then
+                    if (Matches(row, q, lvl, rlo, rhi)) then
                         -- In "All sections", a gold row names each section before its camps.
                         if (C.section == 0 and not header) then
                             header = true
