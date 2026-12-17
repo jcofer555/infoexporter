@@ -369,9 +369,11 @@ local function OnCheckparamText(e)
     local line = CleanLine(tostring(e.message or ''))
     line = line:gsub('%.$', '') -- the game ends these lines with a period
 
-    -- The game refuses /checkparam while one of its menus is open. When this addon sent the
-    -- command, hide that refusal and quietly try again in 10 seconds (up to 6 times in a row).
-    if (info.captureSent and line:lower():find('close the currently open window', 1, true)) then
+    -- The game refuses /checkparam while one of its menus or the chat log is open. When this
+    -- addon sent the command, hide that refusal and quietly try again in 10 seconds (up to 6 times in a row).
+    local lower = line:lower()
+    if (info.captureSent and (lower:find('close the currently open window', 1, true)
+        or lower:find('while viewing the chat log', 1, true))) then
         e.blocked = true
         captureUntil = 0
         info.checkparamRetries = (info.checkparamRetries or 0) + 1
