@@ -2508,7 +2508,7 @@ local function DrawItems()
         end
         imgui.EndCombo()
     end
-    imgui.SameLine()
+    -- Slot and item level sit on their own row under Job.
     imgui.SetNextItemWidth(140)
     if (imgui.BeginCombo('Slot##items', ItemsUI.slot == 0 and 'All items' or ItemSlotFilters[ItemsUI.slot][1])) then
         if (imgui.Selectable('All items##itemslotall', ItemsUI.slot == 0)) then ItemsUI.slot = 0; ItemsUI.dirty = true end
