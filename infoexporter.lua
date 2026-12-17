@@ -3571,7 +3571,6 @@ local function DrawInfoWindow()
             imgui.SameLine()
             imgui.Text('   Total gil: ' .. FormatNumber(totalGil))
             info.theme.DrawOption()
-            imgui.SameLine()
             info.aggro.DrawOption()
             info.DrawJobHeader(d)
             imgui.Separator()
@@ -3666,7 +3665,6 @@ local function DrawInfoWindow()
             end
         else
             info.theme.DrawOption()
-            imgui.SameLine()
             info.aggro.DrawOption()
             imgui.Text('No data saved yet.')
         end
