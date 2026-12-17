@@ -912,7 +912,10 @@ local function DrawSkillTable(id, names, data, isCraft)
         imgui.TableSetupColumn('Maxed')
         imgui.TableHeadersRow()
 
-        for _, sid in ipairs(SortedKeys(names)) do
+        -- Skills in alphabetical order.
+        local order = SortedKeys(names)
+        table.sort(order, function(x, y) return names[x] < names[y] end)
+        for _, sid in ipairs(order) do
             local e = data and data[sid]
             imgui.TableNextRow()
             imgui.TableSetColumnIndex(0)

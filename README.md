@@ -18,7 +18,7 @@ Use the **Character** box at the top to pick which saved character to look at. T
 |---|---|
 | Status | Stats and resistances, plus details from `/checkparam` |
 | Jobs | The level of every job, in alphabetical order |
-| Combat / Magic / Crafting | Skill levels, with the job they were captured on |
+| Combat / Magic / Crafting | Skill levels in alphabetical order, with the job they were captured on |
 | Rank | Nation rank and fame |
 | Currencies | Every currency that isn't 0, with gil listed last |
 | Resets | Countdowns for Test Your Mite, Pulling the Strings, Pulling the Plug, Eco Warrior (with the nation rotation) and Highwind |
