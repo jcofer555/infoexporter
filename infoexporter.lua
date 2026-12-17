@@ -3924,6 +3924,7 @@ end
 info.autoOpen = true -- open the window by default once a character is logged in
 
 local function DrawInfoWindow()
+    info.showClickRect = nil -- set again below while the Show / Hide button is drawn
     -- Close the window if we're back at character select so it doesn't stay on screen; it opens
     -- again by itself once a character is logged in.
     if (not IsLoggedIn()) then
@@ -3982,6 +3983,14 @@ local function DrawInfoWindow()
         local themeN = info.theme.Push()
         if (imgui.Begin('Character Info##shown', { true }, flags)) then
             local clicked = imgui.Button((info.windowHidden and 'Show' or 'Hide') .. '##infowindow')
+            -- Remember the button's spot so its clicks are kept from reaching the game.
+            pcall(function()
+                local a, b = imgui.GetItemRectMin()
+                local c, e = imgui.GetItemRectMax()
+                if (type(a) == 'table') then a, b = a.x or a[1], a.y or a[2] end
+                if (type(c) == 'table') then c, e = c.x or c[1], c.y or c[2] end
+                info.showClickRect = { a, b, c, e }
+            end)
             -- Shift + left click on the Show button picks it up; it follows the mouse until the
             -- button is released. A click that moved it does not show the window.
             local okS, shift = pcall(function() return imgui.GetIO().KeyShift == true end)
@@ -4872,6 +4881,7 @@ end
 
 local function DrawTallyWindow()
     info.tallycfg.DrawWindow() -- Item options window, when open
+    info.tallyClickRects = {}
     if (not tallyVisible[1] or not IsLoggedIn()) then return end
     RefreshTally()
 
@@ -5072,6 +5082,10 @@ local function DrawTallyWindow()
     end
     tallyPrevDown = down
     local btnHover = (mx ~= nil and mx >= btnX1 and mx <= btnX2 and my >= btnY1 and my <= btnY2)
+    -- Clicks on these spots are kept from reaching the game (see the mouse event below).
+    info.tallyClickRects = { { btnX1, btnY1, btnX2, btnY2 } }
+    if (ghost ~= nil) then table.insert(info.tallyClickRects, ghost) end
+    if (ShiftHeld() or tallyDrag ~= nil) then table.insert(info.tallyClickRects, { px - 6, py - 4, px + w + 6, py - 4 + h }) end
 
     local x, y = px, py
     if (tallyDrag ~= nil) then -- follow the mouse this frame too
@@ -5389,6 +5403,19 @@ ashita.events.register('d3d_present', 'infoexporter_present_cb', DrawInfoWindow)
 ashita.events.register('d3d_present', 'infoexporter_expbuff_cb', CheckDedicationBuff)
 ashita.events.register('d3d_present', 'infoexporter_bar_cb', DrawBar)
 ashita.events.register('d3d_present', 'infoexporter_tally_cb', DrawTallyWindow)
+-- Left clicks on the Show / Hide buttons (gil panel and main window) and on the gil panel while
+-- Shift-dragging are blocked so they don't also click in the game. A press that started on a
+-- button also has its release blocked.
+ashita.events.register('mouse', 'infoexporter_mouse_cb', function(e)
+    local msg = e.message
+    if (msg ~= 0x201 and msg ~= 0x202 and msg ~= 0x203) then return end -- left down / up / double-click
+    local function In(r) return r ~= nil and r[1] ~= nil and e.x >= r[1] and e.x <= r[3] and e.y >= r[2] and e.y <= r[4] end
+    local hit = In(info.showClickRect)
+    for _, r in ipairs(info.tallyClickRects or {}) do if (In(r)) then hit = true end end
+    if (msg == 0x202 and info.mouseHeld) then hit = true end
+    if (hit) then e.blocked = true end
+    if (msg == 0x201 or msg == 0x203) then info.mouseHeld = hit elseif (msg == 0x202) then info.mouseHeld = false end
+end)
 ashita.events.register('d3d_present', 'infoexporter_aggro_cb', function() info.aggro.Present() end)
 ashita.events.register('packet_in', 'infoexporter_expboost_cb', OnExpBoostPacket)
 ashita.events.register('packet_in', 'infoexporter_packet_cb', OnCurrencyPacket)
