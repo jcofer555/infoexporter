@@ -2856,6 +2856,121 @@ return { Draw = Draw }
 end)()
 -- ===== end Looking for Party tab =====
 
+-- ===== Exp Camps tab =====
+-- Lists EXP camps from the HorizonXI wiki (https://horizonffxi.wiki/EXP_Camps). The data lives in
+-- exp_camps.lua next to this file (loaded on first use). Kept in the `info` table, not a new local.
+info.expcamps = (function()
+local C = { data = nil, err = nil, section = 0, search = { '' }, myLevel = { false } }
+
+local function Load()
+    local paths = {}
+    if (addon ~= nil and type(addon.path) == 'string') then paths[#paths + 1] = addon.path .. 'exp_camps.lua' end
+    paths[#paths + 1] = AshitaCore:GetInstallPath() .. 'addons\\infoexporter\\exp_camps.lua'
+    for _, p in ipairs(paths) do
+        local chunk = loadfile(p)
+        if (chunk ~= nil) then
+            local ok, t = pcall(chunk)
+            if (ok and type(t) == 'table') then C.data = t; return end
+        end
+    end
+    C.data = {}
+    C.err = 'exp_camps.lua was not found (it should be next to infoexporter.lua).'
+end
+
+-- "28-32" -> 28, 32; "75+" -> 75, 99; anything else -> nil
+local function LevelRange(s)
+    local lo, hi = tostring(s or ''):match('(%d+)%s*%-%s*(%d+)')
+    if (lo) then return tonumber(lo), tonumber(hi) end
+    lo = tostring(s or ''):match('(%d+)%s*%+')
+    if (lo) then return tonumber(lo), 99 end
+    return nil
+end
+
+local function Matches(row, q, lvl)
+    if (lvl) then
+        local lo, hi = LevelRange(row.level)
+        if (lo == nil or lvl < lo or lvl > hi) then return false end
+    end
+    if (q == '') then return true end
+    for _, k in ipairs({ 'level', 'zone', 'camp', 'mobs', 'notes' }) do
+        if (tostring(row[k] or ''):lower():find(q, 1, true)) then return true end
+    end
+    return false
+end
+
+local function Draw()
+    if (C.data == nil) then Load() end
+    if (C.err) then imgui.Text(C.err); return end
+    local sections = C.data
+
+    imgui.SetNextItemWidth(300)
+    local label = (C.section > 0 and sections[C.section]) and sections[C.section].title or 'All sections'
+    if (imgui.BeginCombo('Section##camps', label)) then
+        if (imgui.Selectable('All sections##campsall', C.section == 0)) then C.section = 0 end
+        for i, s in ipairs(sections) do
+            if (imgui.Selectable(s.title .. '##campsec' .. i, C.section == i)) then C.section = i end
+        end
+        imgui.EndCombo()
+    end
+    imgui.SameLine()
+    imgui.SetNextItemWidth(200)
+    imgui.InputText('Search##camps', C.search, 64)
+
+    local player = AshitaCore:GetMemoryManager():GetPlayer()
+    local mainId = player:GetMainJob()
+    local mainLvl = player:GetMainJobLevel()
+    imgui.Checkbox(string.format('Only camps for my level (%s %d)##camps', JobNames[mainId] or '?', mainLvl or 0), C.myLevel)
+
+    if (C.section > 0 and sections[C.section] and (sections[C.section].intro or '') ~= '') then
+        imgui.PushTextWrapPos(0)
+        imgui.TextDisabled(sections[C.section].intro)
+        imgui.PopTextWrapPos()
+    end
+
+    local q = C.search[1]:lower()
+    local lvl = C.myLevel[1] and tonumber(mainLvl) or nil
+    local flags = bit.bor(ImGuiTableFlags_ScrollY, ImGuiTableFlags_RowBg, ImGuiTableFlags_Borders, ImGuiTableFlags_Resizable)
+    local shown = 0
+    if (imgui.BeginTable('##expcamps', 5, flags, { 0, -22 })) then
+        imgui.TableSetupScrollFreeze(0, 1)
+        imgui.TableSetupColumn('Level', ImGuiTableColumnFlags_WidthFixed, 50)
+        imgui.TableSetupColumn('Zone')
+        imgui.TableSetupColumn('Camp')
+        imgui.TableSetupColumn('Mobs')
+        imgui.TableSetupColumn('Notes')
+        imgui.TableHeadersRow()
+        for i, s in ipairs(sections) do
+            if (C.section == 0 or C.section == i) then
+                local header = false
+                for _, row in ipairs(s.rows or {}) do
+                    if (Matches(row, q, lvl)) then
+                        -- In "All sections", a gold row names each section before its camps.
+                        if (C.section == 0 and not header) then
+                            header = true
+                            imgui.TableNextRow()
+                            imgui.TableNextColumn()
+                            imgui.TableNextColumn()
+                            imgui.TextColored({ 1.0, 0.8, 0.3, 1.0 }, s.title)
+                        end
+                        shown = shown + 1
+                        imgui.TableNextRow()
+                        for _, k in ipairs({ 'level', 'zone', 'camp', 'mobs', 'notes' }) do
+                            imgui.TableNextColumn()
+                            imgui.TextWrapped(tostring(row[k] or ''))
+                        end
+                    end
+                end
+            end
+        end
+        imgui.EndTable()
+    end
+    imgui.TextDisabled(string.format('%d camps. From the HorizonXI wiki EXP Camps page, a player guide: check camps in game.', shown))
+end
+
+return { Draw = Draw }
+end)()
+-- ===== end Exp Camps tab =====
+
 -- The Character Info window's spot and size and the Show button's spot are saved to
 -- window_settings.lua so they survive an addon reload. Kept in the `info` table (not new locals)
 -- because the main chunk is close to Lua's 200 local limit.
@@ -3095,6 +3210,10 @@ local function DrawInfoWindow()
                 end
                 if (imgui.BeginTabItem('LFP')) then
                     info.lfp.Draw()
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Exp Camps')) then
+                    info.expcamps.Draw()
                     imgui.EndTabItem()
                 end
                 if (imgui.BeginTabItem('Metrics')) then

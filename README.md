@@ -4,7 +4,7 @@ An Ashita v4 addon for HorizonXI. It keeps a record of every character you log i
 
 ## Install
 
-1. Copy this whole repo into `addons\infoexporter\`, so you have `addons\infoexporter\infoexporter.lua`, `slips.lua` and the `metrics\` folder side by side.
+1. Copy this whole repo into `addons\infoexporter\`, so you have `addons\infoexporter\infoexporter.lua`, `slips.lua`, `exp_camps.lua` and the `metrics\` folder side by side.
 2. Optional: put `log_names.lua` next to it, or in `config\addons\infoexporter\`. It holds the quest and mission names shown on the Quests and Missions tabs.
 3. In game, type `/addon load infoexporter`.
 
@@ -26,6 +26,7 @@ Use the **Character** box at the top to pick which saved character to look at. T
 | Key Items | Temporary and permanent key items, with a search box |
 | Quests / Missions | Your quest and mission log by area, with a search box |
 | Items | Searches the bags of every saved character, like the Find addon (storage slips included) |
+| Exp Camps | EXP camps by level from the HorizonXI wiki, with a section picker, search, and an "only my level" filter |
 | LFP | Builds a looking-for-party message from your jobs and sends it to the channels you pick (see below) |
 | Metrics | A full copy of the Metrics parser (see below) |
 
@@ -137,4 +138,4 @@ Metrics settings are stored in Ashita's per-character settings folders under `co
 ## Requirements
 
 - Ashita v4 (HorizonXI)
-- Nothing else. InfoExporter doesn't need any other addon: the storage slip list (`slips.lua`) and the Metrics code (`metrics\`) ship in its own folder. Keep the whole `addons\infoexporter\` folder together.
+- Nothing else. InfoExporter doesn't need any other addon: the storage slip list (`slips.lua`), the EXP camp list (`exp_camps.lua`) and the Metrics code (`metrics\`) ship in its own folder. Keep the whole `addons\infoexporter\` folder together.
