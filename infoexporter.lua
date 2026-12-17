@@ -2573,7 +2573,7 @@ local S = {
     message = { TEMPLATES[1] },
     tellTarget = { '' },
     setName = { '' },
-    lastSend = -100,
+    lastSend = 0, -- os.clock() time when the next send is allowed
     status = nil,
 }
 
@@ -2648,10 +2648,14 @@ local function BuildMessage(levels, mainId)
     return msg, #parts
 end
 
+-- Seconds between messages when one click sends to several channels, so the game doesn't drop
+-- the later ones. Still one click = one message per channel: nothing repeats.
+local SEND_GAP = 2
+
 local function Send(msg)
-    if (os.clock() - S.lastSend < 3) then S.status = 'Wait a moment before sending again.'; return end
+    if (os.clock() < S.lastSend) then S.status = 'Wait a moment before sending again.'; return end
     if (msg == '') then S.status = 'The message is empty.'; return end
-    local sent, tellErr = {}, false
+    local cmds, sent, tellErr = {}, {}, false
     for _, c in ipairs(CHANNELS) do
         if (S.channels[c[3]]) then
             if (c[3] == 'tell') then
@@ -2659,18 +2663,26 @@ local function Send(msg)
                 if (who == '') then
                     tellErr = true
                 else
-                    AshitaCore:GetChatManager():QueueCommand(1, '/t ' .. who .. ' ' .. msg)
+                    cmds[#cmds + 1] = '/t ' .. who .. ' ' .. msg
                     sent[#sent + 1] = 'Tell ' .. who
                 end
             else
-                AshitaCore:GetChatManager():QueueCommand(1, c[2] .. ' ' .. msg)
+                cmds[#cmds + 1] = c[2] .. ' ' .. msg
                 sent[#sent + 1] = c[1]
             end
         end
     end
-    if (#sent > 0) then
-        S.lastSend = os.clock()
-        S.status = 'Sent to ' .. table.concat(sent, ', ') .. ' at ' .. os.date('%H:%M:%S')
+    if (#cmds > 0) then
+        for i, cmd in ipairs(cmds) do
+            if (i == 1) then
+                AshitaCore:GetChatManager():QueueCommand(1, cmd)
+            else
+                (function() AshitaCore:GetChatManager():QueueCommand(1, cmd) end):once((i - 1) * SEND_GAP)
+            end
+        end
+        -- Block another send until these have gone out, plus 3 seconds.
+        S.lastSend = os.clock() + (#cmds - 1) * SEND_GAP + 3
+        S.status = 'Sending to ' .. table.concat(sent, ', ') .. (#cmds > 1 and (' (' .. SEND_GAP .. 's apart)') or '') .. ' at ' .. os.date('%H:%M:%S')
         if (tellErr) then S.status = S.status .. ' (no tell: type a name to send it to)' end
     else
         S.status = tellErr and 'Type a name to send the tell to.' or 'Tick at least one channel.'
