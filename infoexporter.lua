@@ -1205,7 +1205,7 @@ end
 -- "WAR 30 / NIN 15" from saved job ids and levels.
 function info.JobText(main, mainlvl, sub, sublvl)
     local job = (JobNames[main] or '?') .. ' ' .. tostring(mainlvl or 0)
-    if ((sub or 0) > 0) then
+    if ((sub or 0) > 0 and (sublvl or 0) > 0) then -- no sub job: just the main job
         job = job .. ' / ' .. (JobNames[sub] or '?') .. ' ' .. tostring(sublvl or 0)
     end
     return job
@@ -4145,8 +4145,9 @@ local function DrawBarContents()
     local realMain = SafeCall(player, { 'GetJobLevel' }, mainId)
     if (realMain <= 0) then realMain = player:GetMainJobLevel() end
     local job = (JobNames[mainId] or '?') .. tostring(realMain)
+    -- No sub job (not unlocked or none set) shows just the main job, e.g. "THF1".
     local sub = player:GetSubJob()
-    if (sub > 0) then
+    if (sub > 0 and SafeCall(player, { 'GetSubJobLevel' }) > 0) then
         local realSub = SafeCall(player, { 'GetJobLevel' }, sub)
         if (realSub <= 0) then realSub = player:GetSubJobLevel() else realSub = math.min(realSub, math.floor(realMain / 2)) end
         job = job .. ' / ' .. (JobNames[sub] or '?') .. tostring(realSub)
