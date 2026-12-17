@@ -25,8 +25,8 @@ Use the **Character** box at the top to pick which saved character to look at. T
 | Warps | Gate crystals (Teleport spells) and outpost warps |
 | Key Items | Temporary and permanent key items, with a search box |
 | Quests / Missions | Your quest and mission log by area, with a search box |
-| Items | Searches the bags of every saved character, like the Find addon (storage slips included) |
-| Exp Camps | EXP camps by level from the HorizonXI wiki, with section and zone pickers, search, a level range box (like `30-35`), and an "only my level" filter |
+| Items | Searches the bags of every saved character, like the Find addon (storage slips included), with job, equipment slot and item level filters |
+| Exp Camps | EXP camps from the HorizonXI wiki (party, mana burn, undead/cure burn, BST burn and BST solo), with camp type, section and zone pickers, search, a level range box (like `30-35`), and an "only my level" filter |
 | LFP | Builds a looking-for-party message from your jobs and sends it to the channels you pick (see below) |
 | Metrics | A full copy of the Metrics parser (see below) |
 

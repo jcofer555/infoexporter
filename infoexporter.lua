@@ -2057,7 +2057,7 @@ local itemsIndexFile = itemsDir .. 'characters.txt'
 local itemsSaveAt = nil -- os.clock() time of the next pending save
 
 local ItemsUI = {
-    search = { '' }, useDesc = { false }, job = 0, character = nil,
+    search = { '' }, useDesc = { false }, job = 0, character = nil, slot = 0, level = { '' },
     characters = {}, cache = {}, results = {}, total = 0, dirty = true,
 }
 
@@ -2262,15 +2262,48 @@ local function ItemsMatchesJob(entry, job)
     return bit.band(item.Jobs, bit.lshift(1, job)) ~= 0
 end
 
+-- Equipment slot filter: { label, slot bit mask } (bits match ItemSlots). 0 = no filter.
+local ItemSlotFilters = {
+    { 'Any equipment', 0xFFFF }, { 'Main', 0x1 }, { 'Sub', 0x2 }, { 'Range', 0x4 }, { 'Ammo', 0x8 },
+    { 'Head', 0x10 }, { 'Body', 0x20 }, { 'Hands', 0x40 }, { 'Legs', 0x80 }, { 'Feet', 0x100 },
+    { 'Neck', 0x200 }, { 'Waist', 0x400 }, { 'Ear', 0x1800 }, { 'Ring', 0x6000 }, { 'Back', 0x8000 },
+}
+
+-- Level range box: "30-40" or "75". Returns lo, hi, or nil when empty or unreadable.
+local function ItemsLevelRange()
+    local t = ItemsUI.level[1]
+    local a, b = t:match('^%s*(%d+)%s*%-%s*(%d+)%s*$')
+    if (a) then
+        a, b = tonumber(a), tonumber(b)
+        if (a > b) then a, b = b, a end
+        return a, b
+    end
+    a = t:match('^%s*(%d+)%s*$')
+    if (a) then return tonumber(a), tonumber(a) end
+    return nil
+end
+
+-- True if the item passes the slot and level filters (both off = everything passes).
+local function ItemsMatchesGear(entry, slot, lo, hi)
+    if (slot == 0 and lo == nil) then return true end
+    local item = AshitaCore:GetResourceManager():GetItemById(entry.id)
+    if (item == nil or item.Slots == 0) then return false end
+    if (slot ~= 0 and bit.band(item.Slots, ItemSlotFilters[slot][2]) == 0) then return false end
+    if (lo ~= nil and (item.Level < lo or item.Level > hi)) then return false end
+    return true
+end
+
 local function ItemsUpdateResults()
     local query = ItemsUI.search[1]:lower()
     local names = (ItemsUI.character == ITEMS_ALL) and ItemsUI.characters or { ItemsUI.character }
+    local lo, hi = ItemsLevelRange()
 
     ItemsUI.results = {}
     ItemsUI.total = 0
     for _, name in ipairs(names) do
         for _, entry in ipairs(ItemsLoadCharacter(name).items) do
-            if (ItemsMatchesJob(entry, ItemsUI.job) and ItemsMatches(entry, query, ItemsUI.useDesc[1])) then
+            if (ItemsMatchesJob(entry, ItemsUI.job) and ItemsMatchesGear(entry, ItemsUI.slot, lo, hi)
+                and ItemsMatches(entry, query, ItemsUI.useDesc[1])) then
                 ItemsUI.results[#ItemsUI.results + 1] = { character = name, entry = entry }
                 ItemsUI.total = ItemsUI.total + entry.count
             end
@@ -2474,6 +2507,24 @@ local function DrawItems()
             if (imgui.Selectable(name, ItemsUI.job == id)) then ItemsUI.job = id; ItemsUI.dirty = true end
         end
         imgui.EndCombo()
+    end
+    imgui.SameLine()
+    imgui.SetNextItemWidth(140)
+    if (imgui.BeginCombo('Slot##items', ItemsUI.slot == 0 and 'All items' or ItemSlotFilters[ItemsUI.slot][1])) then
+        if (imgui.Selectable('All items##itemslotall', ItemsUI.slot == 0)) then ItemsUI.slot = 0; ItemsUI.dirty = true end
+        for i, sf in ipairs(ItemSlotFilters) do
+            if (imgui.Selectable(sf[1] .. '##itemslot' .. i, ItemsUI.slot == i)) then ItemsUI.slot = i; ItemsUI.dirty = true end
+        end
+        imgui.EndCombo()
+    end
+    imgui.SameLine()
+    imgui.SetNextItemWidth(70)
+    if (imgui.InputText('Item level##items', ItemsUI.level, 16)) then ItemsUI.dirty = true end
+    imgui.SameLine()
+    if (ItemsUI.level[1]:gsub('%s', '') ~= '' and ItemsLevelRange() == nil) then
+        imgui.TextColored({ 1.0, 0.5, 0.4, 1.0 }, 'type like 30-40 or 75')
+    else
+        imgui.TextDisabled('like 30-40 or 75')
     end
 
     if (#ItemsUI.characters == 0) then
@@ -2857,10 +2908,11 @@ end)()
 -- ===== end Looking for Party tab =====
 
 -- ===== Exp Camps tab =====
--- Lists EXP camps from the HorizonXI wiki (https://horizonffxi.wiki/EXP_Camps). The data lives in
+-- Lists EXP camps from the HorizonXI wiki (https://horizonffxi.wiki/EXP_Camps, plus BST burn and solo
+-- camps from https://horizonffxi.wiki/Beastmaster_Leveling_Guide). The data lives in
 -- exp_camps.lua next to this file (loaded on first use). Kept in the `info` table, not a new local.
 info.expcamps = (function()
-local C = { data = nil, err = nil, section = 0, zone = nil, zones = nil, search = { '' }, range = { '' }, myLevel = { false } }
+local C = { data = nil, err = nil, ctype = nil, section = 0, zone = nil, zones = nil, search = { '' }, range = { '' }, myLevel = { false } }
 
 local function Load()
     local paths = {}
@@ -2885,6 +2937,20 @@ local function LevelRange(s)
     if (lo) then return tonumber(lo), 99 end
     return nil
 end
+
+-- Camp types in the order the data first uses them (Party, Mana burn, Undead / cure burn, BST burn, BST solo).
+local function Types()
+    if (C.types) then return C.types end
+    local seen, list = {}, {}
+    for _, s in ipairs(C.data or {}) do
+        local t = s.type or 'Party'
+        if (not seen[t]) then seen[t] = true; list[#list + 1] = t end
+    end
+    C.types = list
+    return list
+end
+
+local function TypeOk(s) return C.ctype == nil or (s.type or 'Party') == C.ctype end
 
 -- Sorted list of every zone in the data, for the Zone dropdown.
 local function Zones()
@@ -2944,13 +3010,26 @@ local function Draw()
     local mainLvl = player:GetMainJobLevel()
     local LX = 130 -- x where every filter control starts
 
+    imgui.Text('Camp type:'); imgui.SameLine(LX)
+    imgui.SetNextItemWidth(300)
+    if (imgui.BeginCombo('##campstype', C.ctype or 'All types')) then
+        if (imgui.Selectable('All types##campstall', C.ctype == nil)) then C.ctype = nil end
+        for i, t in ipairs(Types()) do
+            if (imgui.Selectable(t .. '##campst' .. i, C.ctype == t)) then
+                C.ctype = t
+                if (C.section > 0 and sections[C.section] and not TypeOk(sections[C.section])) then C.section = 0 end
+            end
+        end
+        imgui.EndCombo()
+    end
+
     imgui.Text('Section:'); imgui.SameLine(LX)
     imgui.SetNextItemWidth(300)
     local label = (C.section > 0 and sections[C.section]) and sections[C.section].title or 'All sections'
     if (imgui.BeginCombo('##campssection', label)) then
         if (imgui.Selectable('All sections##campsall', C.section == 0)) then C.section = 0 end
         for i, s in ipairs(sections) do
-            if (imgui.Selectable(s.title .. '##campsec' .. i, C.section == i)) then C.section = i end
+            if (TypeOk(s) and imgui.Selectable(s.title .. '##campsec' .. i, C.section == i)) then C.section = i end
         end
         imgui.EndCombo()
     end
@@ -2984,7 +3063,7 @@ local function Draw()
     imgui.Checkbox(string.format('Only camps for %s %d##campsmine', JobNames[mainId] or '?', mainLvl or 0), C.myLevel)
 
     if (imgui.Button('Clear filters##camps')) then
-        C.section, C.zone, C.search[1], C.range[1], C.myLevel[1] = 0, nil, '', '', false
+        C.ctype, C.section, C.zone, C.search[1], C.range[1], C.myLevel[1] = nil, 0, nil, '', '', false
     end
     imgui.Separator()
 
@@ -3008,7 +3087,7 @@ local function Draw()
         imgui.TableSetupColumn('Notes')
         imgui.TableHeadersRow()
         for i, s in ipairs(sections) do
-            if (C.section == 0 or C.section == i) then
+            if ((C.section == 0 or C.section == i) and TypeOk(s)) then
                 local header = false
                 for _, row in ipairs(s.rows or {}) do
                     if (Matches(row, q, lvl, rlo, rhi)) then
@@ -3032,7 +3111,7 @@ local function Draw()
         end
         imgui.EndTable()
     end
-    imgui.TextDisabled(string.format('%d camps. From the HorizonXI wiki EXP Camps page, a player guide: check camps in game.', shown))
+    imgui.TextDisabled(string.format('%d camps. From the HorizonXI wiki (EXP Camps and Beastmaster Leveling Guide), player guides: check camps in game.', shown))
 end
 
 return { Draw = Draw }

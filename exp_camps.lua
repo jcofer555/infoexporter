@@ -1,14 +1,15 @@
--- EXP camps for the Exp Camps tab, from the HorizonXI wiki: https://horizonffxi.wiki/EXP_Camps
--- (a player-written guide; verify camps in game). Generated Dec 2026. Each section: title, intro,
--- rows of { level, zone, camp, mobs, notes }. Regenerate from the wiki page to update.
+-- EXP camps for the Exp Camps tab, from the HorizonXI wiki (player-written guides; verify camps in game):
+--   https://horizonffxi.wiki/EXP_Camps (party, mana burn and undead/cure burn camps)
+--   https://horizonffxi.wiki/Beastmaster_Leveling_Guide (BST burn and BST solo camps)
+-- Generated Dec 2026. Each section: title, type, intro, rows of { level, zone, camp, mobs, notes }.
 return {
-    { title = "Camps - Verify if viable", intro = "", rows = {
+    { title = "Camps - Verify if viable", type = "Party", intro = "", rows = {
         { level = "28-32", zone = "Lufaise Meadows", camp = "Lake", mobs = "Orcish Brawler, Orcish Beastrider, Orcish Nightraider, Orcish Impaler (35-38)", notes = "Thunder Elemental danger." },
         { level = "29-33", zone = "Beaucedine Glacier", camp = "Via Ranguemont Pass: (G-9 / H-9)", mobs = "Gigas's Tiger (33-35) Goblin Furrier, Goblin Pathfinder, Goblin Smithy, Goblin Shaman (35-38) Tundra Tiger (34-37)", notes = "Mages must sub WHM. Mobs in area that detect magic. The (H-9) camp is a mostly a roaming camp loaded with tigers Bring someone to kill all other mobs except for the BST Gigas (will load a pet that is the same level as the Tundra Tiger but with a fourth of the HP)." },
         { level = "29-33", zone = "Castle Oztroja", camp = "Behind Trap Door.", mobs = "Yagudo Drummer (33-37) Yagudo Oracle (34-38) Yagudo Interrogator (35-39)", notes = "Layout of zone favors a moving party." },
         { level = "41-44", zone = "Attohwa Chasm", camp = "(L-10)", mobs = "Ogrefly Master Coeurl", notes = "Supports one party. WHM is required. Mages must sub WHM." },
     } },
-    { title = "Level 10-20", intro = "", rows = {
+    { title = "Level 10-20", type = "Party", intro = "", rows = {
         { level = "10-12", zone = "Ghelsba Outpost", camp = "This \"camp\" is a roaming loop through the tunnels and open areas at G-6 / H-6 / G-7 / H-7 and H-7.", mobs = "Orcish Fodder (03-09) Orcish Grappler (03-09) Orcish Mesmerizer (03-09) Toadstool (04-06) Watch Lizard (03-05) Orcish Stonelauncher (08-10) Cheiroptera (03-06)", notes = "Enter via West Ronfaure (E-4). This \"camp\" functions differently than the others below. You'll actually keep moving instead of sticking to one spot, because enemies will not spawn quickly enough to camp. Enemies are relatively low level, so parties will fight multiple enemies at once. Unlike other parties, a tank and healer are not strictly required (though recommended). Blue Mage - Learnable - Battle Dance | Queasyshroom | Blastbomb" },
         { level = "10-15", zone = "Inner Horutoto Ruins", camp = "Beetle's Burrow (Through Lily Tower) (F-10 / F-11)", mobs = "Beady Beetle (12-16) Bat Battalion (12-15) Goblin Ambusher Goblin Butcher Goblin Tinkerer (14-18)", notes = "Enter via East Sarutabaruta (J-7), Lily Tower. Access Beetle's Burrow through hidden doors at either (G-8) or (G-9) Be aware of mobs aggroing by sight and sound on the way to camp. Beetles and Bats don't aggro but do link via sight and sound respectively." },
         { level = "11-15", zone = "Carpenters' Landing via Northern San d'Oria Wooden Shutter entrance", camp = "(G-8)", mobs = "Digger Wasp (14-17) Beady Beetle (15-17) Orcish Grunt Orcish Neckchopper Orcish Stonechucker (16-18) Poison Funguar (17-19) Flytrap (20-22)", notes = "Wooden Shutter is at Northern San d'Oria (F-5) Funguars can Poison, Blind, Paralyze, and Silence. Flytrap uses Soporific, a small range AoE Sleep and potent Paralyze ability. Can support multiple parties and different level ranges." },
@@ -58,7 +59,7 @@ return {
         { level = "19-22", zone = "Davoi", camp = "Main Entrance (J-7)", mobs = "Orcish Cursemaker Orcish Fighter Orcish Serjeant (22-28)", notes = "Bats that pop at night aggro via sound." },
         { level = "19-22", zone = "Yughott Grotto", camp = "Map 2: (J-6) Map 2: (J-9)", mobs = "Orcish Cursemaker Orcish Fighter Orcish Serjeant (21-23)", notes = "Sight and sound aggro on the way to camp. All orcs link by sight, be careful." },
     } },
-    { title = "Level 20-30", intro = "", rows = {
+    { title = "Level 20-30", type = "Party", intro = "", rows = {
         { level = "20-22", zone = "Rolanberry Fields", camp = "Between Fences at (F-7) Shack at (F-11) Stone Wall/Signpost at (H-12) Crates at (I-10)", mobs = "Death Wasp (23-26) Berry Grub (25-28)", notes = "Quadav and Ochu aggro sound. Can fill in with Bats at night." },
         { level = "20-23", zone = "Ordelle's Caves", camp = "Waterfall/PLD ??? (G-7)", mobs = "Shrieker (25-27) Clipper (26-29) Goliath Beetle (29-31)", notes = "Enter through La Theine Plateau at (H-7). Sight and sound aggro near camp. Clippers link by sound. Bomb nearby. Supports 1 party." },
         { level = "21-23", zone = "The Sanctuary of Zi'Tah", camp = "Zone to Meriphataud, (G-10)", mobs = "Ancient Bat (26-28) Goblin Gambler Goblin Mugger (26-29)", notes = "Southwest part of the zone is littered with Goblins and Bats. Beware of links. Beware of Rock Golem (magic sensitive and will destroy your party). Supports 1 party." },
@@ -91,7 +92,7 @@ return {
         { level = "29-31", zone = "Rolanberry Fields", camp = "(K-7)", mobs = "Evil Weapon (36-38)", notes = "Only 4 spawns. If you sit at the end of the spine, you can pull weapons from both sides." },
         { level = "29-31", zone = "Bibiki Bay", camp = "(H-6 / H-7 / I-6 / I-7)", mobs = "Eft Goblin Pathfinder Goblin Shaman (33-36) Marine Dhalmel (34-37) Island Rarab (34-38) Raven (36-38)", notes = "Dhalmels can Silence. The whole area supports 2 parties. Blue Mage - Learnable - Healing Breeze | Wild Carrot" },
     } },
-    { title = "Level 30-40", intro = "", rows = {
+    { title = "Level 30-40", type = "Party", intro = "", rows = {
         { level = "30-33", zone = "Bibiki Bay - Purgonorgo Isle", camp = "(Everywhere)", mobs = "Jagil (35-38) Coastal Opo-opo (36-39) Toucan (38-40) Kraken (37-40) Alraune (37-40)", notes = "Take the Manaclipper (need Manaclipper Ticket or Manaclipper multi-ticket: 80gil for 1 ride, 500gil for 10, sold on pier). Possible NM on Manaclipper. Careful. Clots are infrequent but can be taken care of. Don't touch the Urganite. Island can support probably 8 parties." },
         { level = "30-34", zone = "Attohwa Chasm", camp = "(I-9 / I-10)", mobs = "Gallinipper (36-39) Goblin Furrier Goblin Pathfinder Goblin Shaman Goblin Smithy (37-39) Tracer Antlion (38-40)", notes = "Be aware of Sound aggro on the way to camp. Cross the first bridge. Camp against the wall. Beware of doom scorpions." },
         { level = "30-33", zone = "Sea Serpent Grotto (Kazham Airship Pass Req)", camp = "Hallway, First Map: (J-10)", mobs = "Lake Sahagin Pond Sahagin Spring Sahagin Undead Bats (36-39) Ironshell (37-40)", notes = "Be aware of sound aggro. Camp in hallway in front of the ornamental door. Sahagin link via sound. Beware Bats that pop in back of the hallway (don't aggro but will link with other bats). Supports 1 party. Lots of mobs but long repop timer." },
@@ -120,7 +121,7 @@ return {
         { level = "39-41", zone = "Misareaux Coast (CoP Chapter 2 Req)", camp = "(F-8)", mobs = "Mantrap (47-48)", notes = "Mantrap can inflict Slow, Paralysis, and Sleep." },
         { level = "39-44", zone = "Misareaux Coast (CoP Chapter 2 Req)", camp = "(G-5)", mobs = "Bigclaw (46-48) Mantrap (47-48) Makara (47-49) Diatryma (47-51)", notes = "Need to be on at least on Chapter 2 of CoP Target Bigclaws, Makara, and Mantraps for while in the 39-42 range. Start targeting Diatryma around 42-44. Mantrap can inflict Slow, Paralysis, and Sleep. Diatryma resists melee damage except for piercing." },
     } },
-    { title = "Level 40-50", intro = "", rows = {
+    { title = "Level 40-50", type = "Party", intro = "", rows = {
         { level = "40-42", zone = "Crawlers' Nest", camp = "Map 2 (H-9) Map 3 (I-8)", mobs = "Soldier Crawler (47-49)", notes = "At least 2 camps. Dispel and/or BLM recommended for cocoon. Camp at rocks/boulders on map 3." },
         { level = "40-43", zone = "Beaucedine Glacier", camp = "(J-8 / J-9) Lower level, by the coast.", mobs = "Stone Golem (47-49) Diremite (49-50)", notes = "Supports 1 party. Dispel recommended." },
         { level = "41-43", zone = "Yhoator Jungle", camp = "(F-9), Yhoat Telepoint", mobs = "Master Coeurl (48-50)", notes = "Popular BST camp" },
@@ -145,7 +146,7 @@ return {
         { level = "49-51", zone = "Western Altepa Desert", camp = "(F-6 / G-6)", mobs = "Antican Hoplomachus Antican Lanista (54-58)", notes = "Pull Antica from below. They do not link. Bring RDM/Silencer - Lanista are BLM. Silena/echo drops recommended. Could also fight manticore and beetles in the area." },
         { level = "49-51", zone = "Garlaige Citadel", camp = "(F-8)", mobs = "Chamber Beetle (56-58)", notes = "Supports 2 parties in the basement. Another 2 behind banishing gate 2. BLM or Dispel recommended." },
     } },
-    { title = "Level 50-60", intro = "", rows = {
+    { title = "Level 50-60", type = "Party", intro = "", rows = {
         { level = "50-52", zone = "Bostaunieux Oubliette", camp = "(D-9) (G-7)", mobs = "Hecatomb Hound (56-58) Werebat (57-59)", notes = "Supports 2 parties. Need sneak/oils to reach camp, before you drop down. ~8 minute walk from Ronfaure OP." },
         { level = "50-54", zone = "Toraimarai Canal", camp = "(G-7) (F-10)", mobs = "Canal Pugil (57-59) Scavenger Crab (59-62)", notes = "Very close to Windurst Walls entrance (Head west, in tunnel. Keep going south to 2nd camp with crabs). All party members will need the Rhinostey certificate for quick access. Or go through the 3 mage gate (portal charm) (~15 minute walk from Sarutabarta OP going through 3 mage gate). Need sneak/oils to get to camp. Pugs don't link. Dispel/BLM recommended." },
         { level = "52-54", zone = "Uleguerand Range", camp = "(G-11)", mobs = "Variable Hare (58-61) Uleguerand Tiger (60-62)", notes = "Having a support highly recommended for AOEs/paralyze. Hares link. Hares give +10% exp bonus." },
@@ -174,7 +175,7 @@ return {
         { level = "59-61", zone = "Kuftal Tunnel", camp = "(H-8) (L-7)", mobs = "Deinonychus (65-68) Kuftal Digger Goblin Alchemist Goblin Bandit Goblin Mercenary Goblin Tamer (66-69)", notes = "Supports 2 parties. Viruna highly recommended. Go down the path at (F-7) map #1 to reach basement camp. Sneak needed. Beware NM Yowie." },
         { level = "59-61", zone = "Newton Movalpolos", camp = "(D-10)", mobs = "Bugbear Trashman (65-67) Goblin Fireman Goblin Foreman Goblin Lengthman Goblin Packman (66-69)", notes = "Enter from (I-12) or (J-11) from Oldton." },
     } },
-    { title = "Level 60-75", intro = "", rows = {
+    { title = "Level 60-75", type = "Party", intro = "", rows = {
         { level = "60-62", zone = "Valley of Sorrows", camp = "(G-7) (corner), (J-9) (zone line) Velociraptor (66-69) Peryton (69-72) Valley Manticore (72-74)", mobs = "", notes = "Supports 1 party at twilight beach entrance. Supports 2 parties at J-8 Cape Teriggan entrance. Viruna/whm recommended." },
         { level = "60-62", zone = "Bhaflau Thickets", camp = "(H-8) Wajaom Tiger (67-69)", mobs = "", notes = "Supports at least 2 parties. Paralyna highly recommended." },
         { level = "61-63", zone = "Uleguerand Range", camp = "(I-10), (J-10), (J-11) Nival Raptor (68-70)", mobs = "", notes = "Supports at least 2 parties. Paralyna highly recommended." },
@@ -214,13 +215,13 @@ return {
         { level = "72-75", zone = "The Shrine of Ru'Avitau Need Sky Access", camp = "(G-10), (I-10) Map #2, (H-8) Map #3 Decorative Weapon (79-81)", mobs = "", notes = "Enter at Ru'Aun Gardens (H-9), front/south entrance. Can also enter at Olla entrance and take 1st teleport up to map #3 for another camp. Lots of AOE. Melee DPS subbing /nin is a good idea. Consider roaming." },
         { level = "72-75", zone = "Bibiki Bay", camp = "(G-6), (F-7), (F-8), (G-9) Catoblepas (79-81) Hobgoblin Alastor, Blagger, Physician, Toreador (77-79) Tropical Rarab (73-76) Tartarus Eft (76-79)", mobs = "", notes = "Supports 4 parties. Berserk is your friend. Healing wind spam can be annoying if cows aren't dealt with swiftly. Fill in with Rarabs and Efts. (F-8) camp has lots of Goblins. Watch out for bombs/AoE, Barfira up." },
     } },
-    { title = "Sky Camps (63-75+) (Sky Access Required)", intro = "", rows = {
+    { title = "Sky Camps (63-75+) (Sky Access Required)", type = "Party", intro = "", rows = {
         { level = "63-68", zone = "Ru'Aun Gardens", camp = "(F-9) Earth, (E-8) Ice, (F-6) Dark, (G-5) Light, (I-5) Air, (J-6) Thunder, (K-8) Fire, (J-9) Water", mobs = "Flamingo (72-74)", notes = "Up to 8 camps. May be difficult before level 65 without a proper party line up and/or properly equipped members." },
         { level = "71-75", zone = "The Shrine of Ru'Avitau", camp = "(G-10), (I-10) Map #2, (H-8) Map #3", mobs = "Decorative Weapon (79-81)", notes = "Enter at Ru'Aun Gardens (H-9), south entrance. Can also enter at Olla entrance and take 1st teleport up to map #3 for another camp. Lots of AOE. Melee DPS subbing /nin is a good idea. Consider roaming." },
         { level = "72-75", zone = "The Shrine of Ru'Avitau", camp = "(I-8), (G-8)) Map #2", mobs = "Aura Weapon (80-82)", notes = "Enter at Ru'Aun Gardens (I-6) Genbu entrance. Lots of AOE. Melee DPS subbing /nin is a good idea. Consider roaming." },
         { level = "74-75+", zone = "The Shrine of Ru'Avitau", camp = "The Celestial Nexus Loop (H-8) Map #1, Ullikummi Camp (F-8 / F-9 / G-8 / G-9)", mobs = "Aura Statue (81-84)", notes = "Enter at Ru'Aun Gardens (I-6), Genbu entrance to reach both camps. Have someone enter the shrine's south entrance to make sure yellow gate is open." },
     } },
-    { title = "Mainlands/COP Merit Camps", intro = "These camps are designed for higher levels (75+) to exp/gain merit points on. Conquest Points are accumulated at these camps (Signet), not ISP If your party has a strong line up, and is coordinated, you could start exping at these camps earlier. Some camps can turn into roaming camps for faster kills at higher levels.", rows = {
+    { title = "Mainlands/COP Merit Camps", type = "Party", intro = "These camps are designed for higher levels (75+) to exp/gain merit points on. Conquest Points are accumulated at these camps (Signet), not ISP If your party has a strong line up, and is coordinated, you could start exping at these camps earlier. Some camps can turn into roaming camps for faster kills at higher levels.", rows = {
         { level = "75+", zone = "Newton Movalpolos", camp = "Exit from Mine shaft #2716 entry (J-6)", mobs = "Moblins (76-79) Bugbears (76-79)", notes = "Get Twinkbrix to teleport you to the mine shaft. Roaming party. Sleep and silence recommended. Lots of bombs, AoEs. Teleport Dem and escape recommended for faster travel." },
         { level = "75+", zone = "Cape Teriggan", camp = "(G-5)", mobs = "Greater Manticore (76-79)", notes = "Erase recommended. No AoEs, but conals. Can roam around a bit. Cockatrice may agro but can be easily dealt with. Mages stay back due to Riddle (reduces max mp). Greater Manticores give +10% exp bonus. Manticore drops will make you some money." },
         { level = "75+", zone = "Kuftal Tunnel", camp = "(H-6) (I-8)", mobs = "Greater Cockatrice (78-80) Ovinnik (77-79) Ladon (80-82)", notes = "Past moving boulder at (G-9). Path opens at certain times depending on moon phase. Maximum up time is about 15 minutes (6 game hours). Supports at least 2 parties. Roam around. Will need paralyna for tigers, stona and poisona for cockatrice. Ladons have dispelga move and give +23% exp bonus. Camp will make you some money." },
@@ -239,7 +240,7 @@ return {
         { level = "75+", zone = "Uleguerand Range", camp = "(G-8)", mobs = "King Buffalo (80-82) Kindred Demon (81-84)", notes = "A bit further of a walk. Past Jormy, by frozen waterfall. Plague." },
         { level = "75+", zone = "Uleguerand Range", camp = "(G-7)", mobs = "Gigas Brawler (84-86) Gigas Crusher (84-86)", notes = "Before you get to Jormy. You probably want to have decent gear and a few merits under your belt before meriting on these. Lots of physical AoE and conals. Melee subbing /nin isn't a bad idea." },
     } },
-    { title = "ToAU Merit Camps", intro = "These camps allow the accumulation of Imperial Standing from Sanction as opposed to Conquest Points from Signet.", rows = {
+    { title = "ToAU Merit Camps", type = "Party", intro = "These camps allow the accumulation of Imperial Standing from Sanction as opposed to Conquest Points from Signet.", rows = {
         { level = "75+", zone = "Wajaom Woodlands", camp = "(H-12)", mobs = "Deepwoods Puk (81-82)", notes = "Many spawns" },
         { level = "75+", zone = "Wajaom Woodlands", camp = "(G-10)", mobs = "Hydra Guard Wyvern (82-83)", notes = "True Sight mobs. Also defense up. SC+MB/Manaburn recommended. Accessible via Aydeewa Subterrane entrance 9 in Wajaom." },
         { level = "75+", zone = "Wajaom Woodlands", camp = "(F-9)", mobs = "Wajaom Woodpecker (81-83)", notes = "Where the Hydra NM spawns. Tanks and Melee DDs should not eat food as Colibris will remove it. Past a bunch of true sight magic burst wvyerns which you will need someone to pull away with powder boots, sleepga, then log out, or die with Reraise up." },
@@ -260,11 +261,11 @@ return {
         { level = "75+", zone = "Arrapago Reef", camp = "Map 3 (H-8)", mobs = "Nirgali (83-84) Dweomershell (83-84)", notes = "Requires a Lamian Fang Key. Accessible through Ilrusi Atoll staging point and path C. Enter through door P. Easily supports one very strong relic party. Potentially supports 2 weaker parties" },
         { level = "75+", zone = "Arrapago Reef", camp = "Map 3 (E-12)", mobs = "Rotting Axolotl (79-81) Ephramadian Hound (81-83) Lamia Palace Guard (82-83)", notes = "No Lamian Fang Key needed. Accessible through Ilrusi Atoll staging point and path C. Camp looks to be pretty spread out, roaming recommended." },
     } },
-    { title = "Alpha Camps", intro = "Coming soon in patch 1.2", rows = {
+    { title = "Alpha Camps", type = "Party", intro = "Coming soon in patch 1.2", rows = {
     } },
-    { title = "Shatter Camps", intro = "Coming soon in patch 1.2", rows = {
+    { title = "Shatter Camps", type = "Party", intro = "Coming soon in patch 1.2", rows = {
     } },
-    { title = "Mana Burn Camps", intro = "These camps are ideally for SMNx2 BLMx4 parties as these are era+ mobs that raise their defenses at the start of the battle. The defense is lost with a Skillchain + Magic Burst combo. SMN x2, 3 BLM, 1 Support (BRD, RDM) works. These camps were originally intended for a traditional party with skill chaining and more than 1 BLM magic bursting.", rows = {
+    { title = "Mana Burn Camps", type = "Mana burn", intro = "These camps are ideally for SMNx2 BLMx4 parties as these are era+ mobs that raise their defenses at the start of the battle. The defense is lost with a Skillchain + Magic Burst combo. SMN x2, 3 BLM, 1 Support (BRD, RDM) works. These camps were originally intended for a traditional party with skill chaining and more than 1 BLM magic bursting.", rows = {
         { level = "12-16", zone = "La Theine Plateau", camp = "(G-6) Carbuncle Quest Eikon Worm (19-23)", mobs = "", notes = "Raises defenses at start of fight. MP Burn recommended or magic burst required. Ghosts pop at night." },
         { level = "17-20", zone = "Qufim Island", camp = "(F-5) Island Goop (26-28)", mobs = "", notes = "Raises defenses." },
         { level = "20-25", zone = "Qufim Island", camp = "(G-6)/(H-6) Clipper Greater Pugil", mobs = "", notes = "G-6 camp is at the top middle of the quadrant, safe from undead. Our composition was 5 x BLM and 1 x RDM, bouncing hate between us. No need for a tank, just brave mages. Pulled 10k/hour (with band up) and no deaths. Move to pugil alley at (H-6) at 23." },
@@ -295,7 +296,7 @@ return {
         { level = "66-75", zone = "Xarcabard", camp = "(I-8) Icefallo (81-82)", mobs = "", notes = "Raises defense at start of fight. Viruna recommended for plague." },
         { level = "67-75", zone = "Meriphataud Mountains", camp = "(K-11) Plateau Lynx (79-81)", mobs = "", notes = "Raises defense at start of fight. Stonega III required." },
     } },
-    { title = "Undead Burn Camps", intro = "Some of these are \"Cure burn\" camps. \"Cure burn\" camps are for parties composed mostly of WHM. The idea is to skillchain transfixion, in order to Magic Burst Banish/Holy/Cure.", rows = {
+    { title = "Undead Burn Camps", type = "Undead / cure burn", intro = "Some of these are \"Cure burn\" camps. \"Cure burn\" camps are for parties composed mostly of WHM. The idea is to skillchain transfixion, in order to Magic Burst Banish/Holy/Cure.", rows = {
         { level = "11-13", zone = "Gusgen Mines", camp = "Konschtat Zone Skeleton Warrior", mobs = "", notes = "Monk or manaburn party recommended." },
         { level = "16-19", zone = "Gusgen Mines", camp = "Stairs Ghouls (21-24)", mobs = "", notes = "Camp is for MNK/PLD/WHM (Holy Party)" },
         { level = "20-23", zone = "Outer Horutoto Ruins", camp = "Strange Apparatus Room Ghoul", mobs = "", notes = "Use northernmost West Sarutabaruta zone. Monk or manaburn party recommended. Sneak required to reach camp" },
@@ -311,5 +312,58 @@ return {
         { level = "65-67", zone = "Gustav Tunnel", camp = "(H-7), (G-8) Doom Warlock (76-78) Doom Guard (75-77) Erlik (75-78)", mobs = "", notes = "2x SMN/4x WHM. Skeleton DRKs, BLMs, and Ghosts. Doom Guard on camp, all WHM should be /BLM for Elemental Seal > Silence on everything. Care for Typhoon Wyverns that are in the area. Taxim (Doom Warlock NM) also spawns here, but easy to kill with usual strats." },
         { level = "65-68", zone = "King Ranperre's Tomb", camp = "Map 2 (J-9) ((K-9) and (E-7) Secondary) Spartoi Warrior (78-82) Spartoi Sorcerer (80-82) Lemures (80-82) Hati (77-79)", mobs = "", notes = "2x SMN/4x WHM/BLM or PLD. SMN do Ifrit (Punch) > Ramuh (Shock Strike) = Fusion. WHM and PLD do Banish III > Holy for 2x MB. If avatars miss, spam Cure and Banish spells until dead. Main camp is on a ledge outside Vrtra room. Additional camps are inside Vrtra Room and on west side in hidden room near Strange Apparatus." },
         { level = "73+", zone = "King Ranperre's Tomb", camp = "Map 2 (E-7) Skeletons (78-82) Lemures (80-82) Hati (77-79)", mobs = "", notes = "Monk burn, mana burn, or the 2x SMN/4x WHM groups work. White mage burn parties can start at 65." },
+    } },
+    { title = "BST Burn Party Camps", type = "BST burn", intro = "BST burn parties (mostly BST, kill fast with pets). Level is the party range, the sync level is in the notes. Paralyze camps: let pets keep hate so they take the TP moves; Reward is the biggest hate pull back onto a pet.", rows = {
+        { level = "23-33", zone = "Meriphataud Mountains", camp = "", mobs = "Pumas (coeurl type: paralyze, silence)", notes = "Sync 23-26. Don't take hate until the mob TP moves on a pet, then weapon skill. Paralyze can eat Fight/Ready/Sic." },
+        { level = "31-41", zone = "Eastern Altepa Desert", camp = "", mobs = "Dhalmels, Beetles", notes = "Sync 31-34." },
+        { level = "34-44", zone = "Crawlers' Nest", camp = "", mobs = "Crawlers, Bees", notes = "Sync 34-36." },
+        { level = "39-49", zone = "Yhoator Jungle", camp = "Telepoint Crystal", mobs = "Crawlers", notes = "Sync 39-41." },
+        { level = "41-51", zone = "Yhoator Jungle", camp = "Telepoint Crystal", mobs = "Coeurls", notes = "Sync 41-44. Paralyze mob, see the puma notes." },
+        { level = "51-61", zone = "Kuftal Tunnel", camp = "", mobs = "Crabs", notes = "Sync 51-53. Dispel helps; Barwatera massively lowers the crabs' AoE damage." },
+        { level = "54-64", zone = "King Ranperre's Tomb", camp = "", mobs = "Bats, Worms", notes = "Sync 54-55." },
+        { level = "57-67", zone = "Kuftal Tunnel / Valley of Sorrows", camp = "", mobs = "Raptors", notes = "Sync 57-58." },
+        { level = "60-70", zone = "Uleguerand Range", camp = "", mobs = "Rabbits, Raptors", notes = "Sync 60-63. Raptors don't link; great camp at 60. Tungi axe (60-72) and Amemet Mantle at 61." },
+        { level = "61-71", zone = "Bibiki Bay", camp = "", mobs = "Tragopans", notes = "Sync 61-63." },
+        { level = "61-71", zone = "Labyrinth of Onzozo", camp = "Near Ose", mobs = "Coeurls, Goblins", notes = "Sync 61-63. Ose (NM) drops Assault Jerkin; a regular party here can fight it." },
+        { level = "65+", zone = "Bibiki Bay", camp = "", mobs = "Dhamels, Goblins", notes = "Sync 65-67." },
+        { level = "65+", zone = "The Boyahda Tree", camp = "", mobs = "Goobbues, Crawlers", notes = "Sync 65-67." },
+    } },
+    { title = "BST Solo Camps", type = "BST solo", intro = "BST solo leveling camps from the wiki's Beastmaster Leveling Guide: charm or use jug pets and kill everything Easy Prey to Decent Challenge.", rows = {
+        { level = "1-12", zone = "West Sarutabaruta", camp = "(J-8) or (H-10) outside the gate, then cliff at (G-6 / G-7 / G-8)", mobs = "High level bees and anything nearby", notes = "Charm the highest level mob and kill everything until level 1 mobs stop giving exp (~11), then move up the cliff until 12/13." },
+        { level = "1-12", zone = "North Gustaberg", camp = "Monument (I/J-6/7/8)", mobs = "Mainly bees", notes = "Charm and kill on the way up to the monument." },
+        { level = "11-16", zone = "Tahrongi Canyon", camp = "Luck rune (G-10 / H-10); alt. cliff (G-7 / G-8)", mobs = "Mandragoras and nearby mobs", notes = "Charm the highest level and kill everything; grind to 15-16 so charming Dhalmels is easier. Goblins on the cliff route." },
+        { level = "14-18", zone = "Tahrongi Canyon", camp = "(E-5 / F-5)", mobs = "Wild Dhalmels, Akbabas", notes = "Charm Dhalmels (14-16) to kill everything. Ghouls near the birds at E-5 work as stepping-stone charms. Move on around 19." },
+        { level = "18-25", zone = "Tahrongi Canyon", camp = "(F-6)", mobs = "Bees, Goblins (18-20)", notes = "4-6k exp/hr. Charm high bees, kill low ones so they respawn higher. Hare Familiar at 23: ~6k/hr. Beehive chips and crystals." },
+        { level = "20-30", zone = "Maze of Shakhrami", camp = "Entrance (bats/worms); (E-7 / F-7 / G-7)", mobs = "Crawlers; Maze Scorpion charm at 25", notes = "Charm and sic everything against each other. With jugs bring Pet Food Alpha/Beta." },
+        { level = "20-25", zone = "Buburimu Peninsula", camp = "(F-7 / G-7)", mobs = "Charm birds; kill rabbits and sprouts", notes = "Beware of goblins." },
+        { level = "20-25", zone = "Buburimu Peninsula", camp = "(G-6)", mobs = "Charm Bees or Cape Coney; kill Mighty Rarab, Sylvestre, Zu", notes = "Horizon-specific mobs. Goblins killable. Target Easy Prey to Decent." },
+        { level = "25-32", zone = "Buburimu Peninsula", camp = "(G-6)", mobs = "Horizon mobs", notes = "Use a jug pet (Rabbit rarely needs food)." },
+        { level = "30-36", zone = "Buburimu Peninsula", camp = "(I-7 / H-7)", mobs = "Bull Dhalmels (20-24), Cape Dhalmels (24-26)", notes = "About 3 packs; any pet works. Pet Food Beta recommended." },
+        { level = "30-36", zone = "Korroloka Tunnel", camp = "Map 1 (M-6 / L-7 / K-8)", mobs = "Tunnel Worms (20-25), Seeker Bats (22-26)", notes = "At the entrance and side. Careful with links." },
+        { level = "30-40", zone = "Korroloka Tunnel", camp = "Map 5 (G-11 / H-11)", mobs = "Charm Sea Monk (32-35); Thread Leeches", notes = "Sea Monk spawns near the Giant Clam." },
+        { level = "30-40", zone = "Promyvion - Holla", camp = "Map 1 (J-7)", mobs = "Whole first floor", notes = "Circle the floor; zone syncs to 30, no exp penalty until 41. Other Promyvions also work." },
+        { level = "33-38", zone = "Korroloka Tunnel", camp = "Map 3 (J-8 / K-8), (E-8 / F-8 / G-8), spiders (I-7 / J-7)", mobs = "Clippers (29-32), Greater Pugils (28-31), Huge Spiders (28-31)", notes = "Spiders give decent drops but slow hurts DPS. Charm from other rooms or use a jug." },
+        { level = "35-45", zone = "Korroloka Tunnel", camp = "Main tunnel", mobs = "Bats, Leeches, Spiders (skip Gigas)", notes = "Tiger Familiar (Meat Broth) plus Pet Food Beta/Gamma. Good exp/hr." },
+        { level = "40-44", zone = "Eastern Altepa Desert", camp = "(J-8 / J-7 / K-7)", mobs = "Giant Spiders (30-34); later Antican Auxiliarius (35-39)", notes = "Near the Korroloka Tunnel exit and north." },
+        { level = "40-45", zone = "Yuhtunga Jungle", camp = "(F-11)", mobs = "Creek / River / Stream Sahagin (34-38)", notes = "Charm Makara (if /bst). Exp parties may be here." },
+        { level = "41-48", zone = "Sauromugue Champaign", camp = "Middle of the map", mobs = "Sauromugue Skinks (28-32), Tabar Beaks (34-37)", notes = "Good drops for gil; /THF if you can." },
+        { level = "44-52", zone = "Eastern Altepa Desert", camp = "(J-7 / K-7)", mobs = "Antican Auxiliarius (35-39)", notes = "8 spawns; drop Antican Pauldrons. BST/THF for farming. 6-7k exp/hr." },
+        { level = "45-50", zone = "Sea Serpent Grotto", camp = "Map 1", mobs = "Royal Leech (35-38)", notes = "Leech Saliva (NPC) and Carbuncle's Ruby. /THF works well." },
+        { level = "45-50", zone = "Oldton Movalpolos", camp = "", mobs = "Goblins / Moblins (33-36), Dark Bats (31-35)", notes = "BST main only. HQ Rabbit jug (Famous Carrot Broth), AoE groups of 3-7. Bring pickaxes to mine." },
+        { level = "45-55", zone = "Sea Serpent Grotto", camp = "Map 1, near entrance", mobs = "Everything", notes = "Speculative camp in the guide." },
+        { level = "50-55", zone = "Eastern Altepa Desert", camp = "(I-5 / I-6)", mobs = "Desert Dhalmel (38-44), Beetles", notes = "~4.5k/hr loop of 6 Dhalmels + 2 beetles. Beetles turn Too Weak at 54. Beast Seal farming with West Altepa spiders." },
+        { level = "52-60", zone = "Crawlers' Nest", camp = "Map 1 (I-8 / I-9 / K-8)", mobs = "Worker Crawler (40-44), Death Jacket (40-42)", notes = "Bees-only loop is easier/faster. ~6-8k exp/hr at 54." },
+        { level = "52-60", zone = "Western Altepa Desert", camp = "(L-6 / L-7 / L-8 / M-8)", mobs = "Desert Spider (40-44), Desert Dhalmel (44-48)", notes = "Spider slow hurts; watch for cactuars (charmable) and 2 scorpions." },
+        { level = "52-60", zone = "Garlaige Citadel", camp = "Map 1, outside loop", mobs = "Wingrats (40-42), Siege Bat (40-43), Borer Beetle (41-44)", notes = "Leave some near the entrance for exp parties." },
+        { level = "55-63", zone = "Misareaux Coast", camp = "Map 1 (G-5)", mobs = "Diatryma (47-51), Bigclaw (45-48), Makara (46-49)", notes = "River crabs/pugils for faster exp, or Diatrymas for Giant Bird Feather/Plume gil." },
+        { level = "55-70", zone = "The Sanctuary of Zi'Tah", camp = "(F-6 / F-7 / F-8)", mobs = "Master Coeurls", notes = "Watch for undead at night. Goblins/parasites at lower levels." },
+        { level = "58-65", zone = "Garlaige Citadel", camp = "Map 2 (G-8), past Banish Gate 1", mobs = "Bats", notes = "Duo or solo (58+). ~5.2k/hr at 60 without exp band." },
+        { level = "58-65", zone = "Fei'Yin", camp = "Map 1 (J-6 / J-9 / J-7)", mobs = "Shades", notes = "Send pet in first on BLM ones (-ga). ~5k/hr; key drop for Life Belt." },
+        { level = "60-68", zone = "Castle Zvahl Baileys", camp = "", mobs = "Demons, Eyes", notes = "/THF for 100g+ per kill." },
+        { level = "58-70", zone = "Beaucedine Glacier", camp = "(J-4 / J-5) (I-5), outside Fei'Yin", mobs = "Rime Lynx (51-53)", notes = "Lasts until 70/71." },
+        { level = "70-75", zone = "Uleguerand Range", camp = "(F-10 / F-11)", mobs = "Bunnies > Buffalo > Snoll = Tigers", notes = "Snoll explode; tigers paralyze." },
+        { level = "70-75", zone = "Ifrit's Cauldron", camp = "", mobs = "Bombs (60; 75+ near Ifrit)", notes = "Can mine as /WHM; consider a Light Staff for charming." },
+        { level = "71-75", zone = "Ro'Maeve", camp = "Near the entrance loop", mobs = "Weapons (61-64)", notes = "~4-5k/hr at 74. Diaga II strips shadows." },
+        { level = "75", zone = "Sea Serpent Grotto", camp = "Near the Leviathan zone", mobs = "Charmable pugils, one undead", notes = "Old-school charm exp." },
     } },
 }
