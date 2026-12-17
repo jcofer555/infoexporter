@@ -4014,6 +4014,9 @@ local function DrawInfoWindow()
             imgui.SameLine()
             imgui.Text('   Total gil: ' .. FormatNumber(totalGil))
             info.theme.DrawOption()
+            imgui.SameLine()
+            if (imgui.Button('Gil panel options')) then info.tallycfg.Toggle() end
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('Pick the item rows under Gil, their jobs, colors and text size') end
             info.aggro.DrawOption()
             info.DrawJobHeader(d)
             imgui.Separator()
@@ -4121,6 +4124,9 @@ local function DrawInfoWindow()
             end
         else
             info.theme.DrawOption()
+            imgui.SameLine()
+            if (imgui.Button('Gil panel options')) then info.tallycfg.Toggle() end
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('Pick the item rows under Gil, their jobs, colors and text size') end
             info.aggro.DrawOption()
             imgui.Text('No data saved yet.')
         end
@@ -4344,21 +4350,7 @@ local RINGS = {
     { key = 'emperor', id = 15763, name = 'emperor band', label = 'Emperor Band', max = 5 },
     { key = 'empress', id = 15762, name = 'empress band', label = 'Empress Band', max = 10 },
 }
--- Job food: bottom rows for the current main job's food, counted by item name. `colors` is
--- 'stock' (Silent Oil / Prism Powder breakpoints, for items that stack to 12) or 'tool'
--- (Shihei / Shinobi-Tabi breakpoints, for items that stack to 99).
--- Job ids: 3 = WHM, 7 = PLD, 9 = BST, 13 = NIN, 15 = SMN.
-local JOB_FOOD = {
-    [9]  = { { name = 'tuna sushi',    label = 'Tuna Sushi',    colors = 'stock' } },
-    [7]  = { { name = 'ikra gunkan',   label = 'Ikra Gunkan',   colors = 'stock' } },
-    [3]  = { { name = 'wizard cookie', label = 'Wizard Cookie', colors = 'tool' } },
-    [15] = { { name = 'wizard cookie', label = 'Wizard Cookie', colors = 'tool' } },
-    [13] = {
-        { name = 'meat jerky',     label = 'Meat Jerky',     colors = 'stock' }, -- stacks to 12
-        { name = 'selbina milk',   label = 'Selbina Milk',   colors = 'stock' }, -- stacks to 12
-        { name = 'garlic cracker', label = 'Garlic Cracker', colors = 'tool' },  -- stacks to 99
-    },
-}
+-- Job food rows (Tuna Sushi, Wizard Cookie, ...) are set up in info.tallycfg (Gil panel options).
 -- Charged items that are added up across every copy you own. `max` is the charges one fresh item
 -- holds, so 2 cudgels with 30 charges each show 60/60. Items are matched by their in-game name,
 -- so no item ID is needed. Warp Cudgel holds 30 charges and Reraise Earring holds 10.
@@ -4439,9 +4431,10 @@ local function RefreshTally()
     local counts = { silentoil = 0, prismpowder = 0, instantwarp = 0, instantreraise = 0, shihei = 0, shinobitabi = 0 }
     local rings = {}
     for _, r in ipairs(RINGS) do rings[r.key] = { count = 0, charges = nil, raw = nil, coolAt = nil, readyCount = 0 } end
-    local jobId = 0
-    pcall(function() jobId = AshitaCore:GetMemoryManager():GetPlayer():GetMainJob() or 0 end)
-    local food = JOB_FOOD[jobId]
+    -- Items counted by name (job food and items added in Gil panel options).
+    local nameList = info.tallycfg.Names()
+    local nameSet = {}
+    for _, n in ipairs(nameList) do nameSet[n] = true end
     local foodCount = {}
     local charged = {}
     for key in pairs(CHARGE_ITEMS) do charged[key] = { count = 0, left = 0, bad = false, raw = nil, coolAt = nil, readyCount = 0 } end
@@ -4457,11 +4450,7 @@ local function RefreshTally()
                             if (it.Id == id) then counts[key] = counts[key] + (it.Count or 0) end
                         end
                         local lname = ItemNameLower(it.Id)
-                        if (food ~= nil) then
-                            for _, f in ipairs(food) do
-                                if (lname == f.name) then foodCount[f.name] = (foodCount[f.name] or 0) + (it.Count or 0) end
-                            end
-                        end
+                        if (lname and nameSet[lname]) then foodCount[lname] = (foodCount[lname] or 0) + (it.Count or 0) end
                         for _, r in ipairs(RINGS) do
                             if (it.Id == r.id or lname == r.name) then
                                 local rr = rings[r.key]
@@ -4512,7 +4501,7 @@ local function RefreshTally()
     tally.instantwarp, tally.instantreraise = counts.instantwarp, counts.instantreraise
     tally.shihei, tally.shinobitabi = counts.shihei, counts.shinobitabi
     tally.rings = rings
-    tally.food, tally.foodCount = food, foodCount
+    tally.foodCount = foodCount
     tally.charged = charged
 end
 
@@ -4533,6 +4522,241 @@ function info.PrintChariotExtra()
         end
     end
 end
+
+-- ===== Gil panel options =====
+-- Which item rows the gil panel shows, for which jobs, the counts where their text changes color,
+-- the colors, and the text size. Saved to tally_items.lua. Opened with the "Gil panel options"
+-- button above the tabs or /info gil options. Gil and Total gil always show.
+info.tallycfg = (function()
+    local RED, ORANGE, GREEN = { 1.0, 0.3, 0.3, 1 }, { 1.0, 0.65, 0.1, 1 }, { 0.4, 1.0, 0.4, 1 }
+    -- scheme: default color steps. red below t1, orange below t2, green from t2 up.
+    local SCHEMES = { stock = { 3, 8 }, tool = { 6, 21 }, scroll = { 1, 1 }, ring = { 1, 2 } }
+    -- kind: id = counted by item id (TallyItems), charged = CHARGE_ITEMS, ring = RINGS, name = by item name.
+    -- food = true keeps the row at the bottom of the panel.
+    local BUILTIN = {
+        { key = 'silentoil',      label = 'Silent Oil',      kind = 'id',      scheme = 'stock' },
+        { key = 'prismpowder',    label = 'Prism Powder',    kind = 'id',      scheme = 'stock' },
+        { key = 'shihei',         label = 'Shihei',          kind = 'id',      scheme = 'tool' },
+        { key = 'shinobitabi',    label = 'Shinobi-Tabi',    kind = 'id',      scheme = 'tool' },
+        { key = 'instantwarp',    label = 'Instant Warp',    kind = 'id',      scheme = 'scroll', suffix = '/1' },
+        { key = 'instantreraise', label = 'Instant Reraise', kind = 'id',      scheme = 'scroll', suffix = '/1' },
+        { key = 'warpcudgel',     label = 'Warp Cudgel',     kind = 'charged', scheme = 'stock' },
+        { key = 'reraiseearring', label = 'Reraise Earring', kind = 'charged', scheme = 'stock' },
+        { key = 'reraisehairpin', label = 'Reraise Hairpin', kind = 'charged', scheme = 'stock' },
+        { key = 'chariot',        label = 'Chariot Band',    kind = 'ring',    scheme = 'ring', hideNone = true },
+        { key = 'emperor',        label = 'Emperor Band',    kind = 'ring',    scheme = 'ring', hideNone = true },
+        { key = 'empress',        label = 'Empress Band',    kind = 'ring',    scheme = 'ring', hideNone = true },
+        { key = 'tunasushi',      label = 'Tuna Sushi',      kind = 'name', name = 'tuna sushi',     scheme = 'stock', jobs = { 9 },     food = true },
+        { key = 'ikragunkan',     label = 'Ikra Gunkan',     kind = 'name', name = 'ikra gunkan',    scheme = 'stock', jobs = { 7 },     food = true },
+        { key = 'wizardcookie',   label = 'Wizard Cookie',   kind = 'name', name = 'wizard cookie',  scheme = 'tool',  jobs = { 3, 15 }, food = true },
+        { key = 'meatjerky',      label = 'Meat Jerky',      kind = 'name', name = 'meat jerky',     scheme = 'stock', jobs = { 13 },    food = true },
+        { key = 'selbinamilk',    label = 'Selbina Milk',    kind = 'name', name = 'selbina milk',   scheme = 'stock', jobs = { 13 },    food = true },
+        { key = 'garliccracker',  label = 'Garlic Cracker',  kind = 'name', name = 'garlic cracker', scheme = 'tool',  jobs = { 13 },    food = true },
+    }
+    local file = infoDir .. '\\tally_items.lua'
+    local S = nil -- saved settings: { includeSub, size, items = { [key] = {...} }, custom = { { key, label, name } } }
+    local W = { open = false, newName = { '' }, newMsg = nil }
+
+    local function Copy(c) return { c[1], c[2], c[3], c[4] } end
+    local function Default(def)
+        local t = SCHEMES[def.scheme] or SCHEMES.stock
+        local jobs = {}
+        for _, j in ipairs(def.jobs or {}) do jobs[j] = true end
+        return { on = true, jobs = jobs, t1 = t[1], t2 = t[2], c1 = Copy(RED), c2 = Copy(ORANGE), c3 = Copy(GREEN),
+            size = 0, hideNone = def.hideNone == true }
+    end
+
+    local function Save()
+        if (S == nil) then return end
+        ashita.fs.create_dir(infoDir)
+        local f = io.open(file, 'w')
+        if (not f) then return end
+        f:write('return ' .. Serialize(S))
+        f:close()
+    end
+
+    local function Load()
+        if (S ~= nil) then return S end
+        local saved = ReadInfo(file)
+        S = (type(saved) == 'table') and saved or {}
+        S.items = S.items or {}
+        S.custom = S.custom or {}
+        S.size = tonumber(S.size) or 1.0
+        return S
+    end
+
+    -- Every row definition: built-ins, then custom items (counted by name).
+    local function Defs()
+        Load()
+        local out = {}
+        for _, d in ipairs(BUILTIN) do out[#out + 1] = d end
+        for _, c in ipairs(S.custom) do
+            out[#out + 1] = { key = c.key, label = c.label, kind = 'name', name = c.name, scheme = 'stock', custom = true }
+        end
+        return out
+    end
+
+    -- The settings of one row (defaults filled in, saved values on top).
+    local function Get(def)
+        Load()
+        local c = S.items[def.key]
+        if (c == nil) then
+            c = Default(def)
+            S.items[def.key] = c
+        end
+        local d = Default(def)
+        for k, v in pairs(d) do if (c[k] == nil) then c[k] = v end end
+        return c
+    end
+
+    -- Does this row show for the current jobs? No job ticked = every job.
+    local function ForJobs(c, mainId, subId)
+        if (next(c.jobs or {}) == nil) then return true end
+        if (c.jobs[mainId]) then return true end
+        if (S.includeSub and subId ~= nil and subId > 0 and c.jobs[subId]) then return true end
+        return false
+    end
+
+    local function Color(c, n)
+        if (n < (tonumber(c.t1) or 0)) then return c.c1 end
+        if (n < (tonumber(c.t2) or 0)) then return c.c2 end
+        return c.c3
+    end
+
+    local function Scale(c)
+        local s = tonumber(c and c.size) or 0
+        if (s <= 0) then s = S.size or 1 end
+        return s
+    end
+
+    -- Item names (lowercase) counted by name, for RefreshTally.
+    local function Names()
+        local out = {}
+        for _, d in ipairs(Defs()) do if (d.kind == 'name') then out[#out + 1] = d.name end end
+        return out
+    end
+
+    local function Open() W.open = true end
+
+    local function JobGrid(c, key)
+        local all = { next(c.jobs) == nil }
+        if (imgui.Checkbox('All jobs##ja' .. key, all)) then
+            if (all[1]) then c.jobs = {} end
+            Save()
+        end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Untick to pick jobs. With none picked the row shows on every job.') end
+        local ids = SortedKeys(JobNames)
+        table.sort(ids, function(x, y) return JobNames[x] < JobNames[y] end)
+        for i, id in ipairs(ids) do
+            if ((i - 1) % 8 ~= 0) then imgui.SameLine(((i - 1) % 8) * 62 + 8) end
+            local v = { c.jobs[id] == true }
+            if (imgui.Checkbox(JobNames[id] .. '##j' .. key .. id, v)) then
+                c.jobs[id] = v[1] or nil
+                Save()
+            end
+        end
+    end
+
+    local function DrawItem(def)
+        local c = Get(def)
+        local title = def.label .. (c.on and '' or '  (off)') .. '##hdr' .. def.key
+        if (not imgui.CollapsingHeader(title)) then return end
+        imgui.Indent(10)
+        local v = { c.on == true }
+        if (imgui.Checkbox('Show this row##on' .. def.key, v)) then c.on = v[1]; Save() end
+        imgui.SameLine()
+        v = { c.hideNone == true }
+        if (imgui.Checkbox('Hide when I have none##hn' .. def.key, v)) then c.hideNone = v[1]; Save() end
+        JobGrid(c, def.key)
+
+        imgui.PushItemWidth(90)
+        local t1, t2 = { tonumber(c.t1) or 0 }, { tonumber(c.t2) or 0 }
+        if (imgui.InputInt('Low color below##t1' .. def.key, t1)) then c.t1 = math.max(0, t1[1]); Save() end
+        imgui.SameLine()
+        if (imgui.InputInt('Middle color below##t2' .. def.key, t2)) then c.t2 = math.max(0, t2[1]); Save() end
+        imgui.PopItemWidth()
+        imgui.TextDisabled('Count below the first number = low color, below the second = middle, else high.')
+        local flags = ImGuiColorEditFlags_NoInputs or 32
+        if (imgui.ColorEdit4('Low##c1' .. def.key, c.c1, flags)) then Save() end
+        imgui.SameLine()
+        if (imgui.ColorEdit4('Middle##c2' .. def.key, c.c2, flags)) then Save() end
+        imgui.SameLine()
+        if (imgui.ColorEdit4('High##c3' .. def.key, c.c3, flags)) then Save() end
+        imgui.PushItemWidth(160)
+        local sz = { tonumber(c.size) or 0 }
+        if (imgui.SliderFloat('Text size (0 = panel size)##sz' .. def.key, sz, 0, 2.5, '%.2f')) then c.size = sz[1]; Save() end
+        imgui.PopItemWidth()
+        if (def.custom) then
+            if (imgui.Button('Remove this item##rm' .. def.key)) then
+                for i, cu in ipairs(S.custom) do
+                    if (cu.key == def.key) then table.remove(S.custom, i) break end
+                end
+                S.items[def.key] = nil
+                Save()
+            end
+        end
+        if (imgui.Button('Reset this row##rs' .. def.key)) then S.items[def.key] = Default(def); Save() end
+        imgui.Unindent(10)
+        imgui.Spacing()
+    end
+
+    local function DrawWindow()
+        if (not W.open) then return end
+        Load()
+        imgui.SetNextWindowSize({ 560, 560 }, ImGuiCond_FirstUseEver)
+        local open = { true }
+        if (imgui.Begin('Gil panel options##tallycfg', open)) then
+            local ok, err = pcall(function()
+                local v = { S.includeSub == true }
+                if (imgui.Checkbox('Also show rows picked for my sub job', v)) then S.includeSub = v[1]; Save() end
+                imgui.PushItemWidth(160)
+                local sz = { S.size or 1 }
+                if (imgui.SliderFloat('Panel text size', sz, 0.6, 2.5, '%.2f')) then S.size = sz[1]; Save() end
+                imgui.PopItemWidth()
+                imgui.TextDisabled('Click a row to open its settings. Gil and Total gil always show.')
+                imgui.Separator()
+                for _, d in ipairs(Defs()) do DrawItem(d) end
+                imgui.Separator()
+                imgui.Text('Add an item (counted by its exact in-game name)')
+                imgui.PushItemWidth(220)
+                imgui.InputText('##newitem', W.newName, 64)
+                imgui.PopItemWidth()
+                imgui.SameLine()
+                if (imgui.Button('Add item')) then
+                    local n = (W.newName[1] or ''):gsub('^%s+', ''):gsub('%s+$', '')
+                    if (n == '') then
+                        W.newMsg = 'Type an item name first.'
+                    else
+                        local key = 'custom_' .. n:lower():gsub('[^%w]', '')
+                        local exists = false
+                        for _, d in ipairs(Defs()) do if (d.key == key or (d.name and d.name == n:lower())) then exists = true end end
+                        if (exists) then
+                            W.newMsg = n .. ' is already in the list.'
+                        else
+                            S.custom[#S.custom + 1] = { key = key, label = n, name = n:lower() }
+                            W.newName[1] = ''
+                            W.newMsg = 'Added ' .. n .. '.'
+                            Save()
+                        end
+                    end
+                end
+                if (W.newMsg) then imgui.TextDisabled(W.newMsg) end
+                imgui.Spacing()
+                if (imgui.Button('Reset everything to defaults')) then
+                    S.items, S.custom, S.size, S.includeSub = {}, {}, 1.0, nil
+                    Save()
+                end
+            end)
+            if (not ok) then imgui.TextWrapped('Error: ' .. tostring(err)) end
+        end
+        imgui.End()
+        if (not open[1]) then W.open = false end
+    end
+
+    return { Defs = Defs, Get = Get, ForJobs = ForJobs, Color = Color, Scale = Scale, Names = Names,
+        Open = Open, DrawWindow = DrawWindow, Settings = Load, Toggle = function() W.open = not W.open end }
+end)()
+-- ===== end Gil panel options =====
 
 -- Drawn on ImGui's background draw list, which renders behind every ImGui window, so other
 -- addons' windows and icons (e.g. XIUI buff icons) always appear on top of it. It is not
@@ -4575,6 +4799,7 @@ local function ShiftHeld()
 end
 
 local function DrawTallyWindow()
+    info.tallycfg.DrawWindow() -- Gil panel options window, when open
     if (not tallyVisible[1] or not IsLoggedIn()) then return end
     RefreshTally()
 
@@ -4599,34 +4824,10 @@ local function DrawTallyWindow()
     -- Instant Warp / Reraise: green when you have one, red when you don't.
     local function ScrollColor(n) return (n >= 1) and GREEN or RED end
 
-    -- Warp Cudgel / Reraise Earring: total uses left across every copy, over the total they hold
-    -- when full (3 cudgels at 10 uses each = 30/30). Colored like Silent Oil: green above 7,
-    -- orange from 7 down to 3, red at 2 or fewer. None owned shows 0/0 in red.
-    local function ChargedRow(key)
-        local ci, c = CHARGE_ITEMS[key], tally.charged[key]
-        if (c == nil or c.count == 0) then
-            return ci.label .. ': 0/0', RED
-        elseif (c.bad) then
-            return ci.label .. ': ? (try /info charges)', WHITE
-        end
-        return ci.label .. ': ' .. c.left .. '/' .. (c.count * ci.max), StockColor(c.left)
-    end
-    local cudgelText, cudgelColor = ChargedRow('warpcudgel')
-    local earringText, earringColor = ChargedRow('reraiseearring')
-    local hairpinText, hairpinColor = ChargedRow('reraisehairpin')
-
+    local panelScale = info.tallycfg.Settings().size or 1
     local lines = {
-        { 'Gil: ' .. (tally.gil and FormatNumber(tally.gil) or '?'), GilColor(tally.gil) },
-        { 'Total gil: ' .. FormatNumber(totalGil), GilColor(totalGil) },
-        { 'Silent Oil: ' .. tally.silentoil, StockColor(tally.silentoil) },
-        { 'Prism Powder: ' .. tally.prismpowder, StockColor(tally.prismpowder) },
-        { 'Shihei: ' .. tally.shihei, ToolColor(tally.shihei) },
-        { 'Shinobi-Tabi: ' .. tally.shinobitabi, ToolColor(tally.shinobitabi) },
-        { 'Instant Warp: ' .. tally.instantwarp .. '/1', ScrollColor(tally.instantwarp) },
-        { 'Instant Reraise: ' .. tally.instantreraise .. '/1', ScrollColor(tally.instantreraise) },
-        { cudgelText, cudgelColor },
-        { earringText, earringColor },
-        { hairpinText, hairpinColor },
+        { 'Gil: ' .. (tally.gil and FormatNumber(tally.gil) or '?'), GilColor(tally.gil), nil, 0, nil, panelScale },
+        { 'Total gil: ' .. FormatNumber(totalGil), GilColor(totalGil), nil, 0, nil, panelScale },
     }
 
     -- Recast countdowns: a row under the item, only while it is still counting down. With several
@@ -4634,39 +4835,71 @@ local function DrawTallyWindow()
     local function FormatWait(sec)
         return string.format('%d:%02d:%02d', math.floor(sec / 3600), math.floor(sec / 60) % 60, sec % 60)
     end
-    local function AddRecast(label, coolAt, readyCount)
+    local function AddRecast(label, coolAt, readyCount, scale)
         if (coolAt == nil) then return end
         local left = coolAt - os.time()
         if (left > 0) then
             local extra = ((readyCount or 0) > 0) and ('  (' .. readyCount .. ' ready)') or ''
-            lines[#lines + 1] = { label .. ' recast: ' .. FormatWait(left) .. extra, ORANGE, label, 1 }
+            lines[#lines + 1] = { label .. ' recast: ' .. FormatWait(left) .. extra, ORANGE, label, 1, nil, scale }
         end
     end
-    -- EXP rings (Chariot / Emperor / Empress Band): only the ones owned get a row.
-    -- Colors: red at 0 charges, orange at 1, green at 2 or more.
-    for _, r in ipairs(RINGS) do
-        local rr = (tally.rings or {})[r.key]
-        if (rr ~= nil and rr.count > 0) then
-            if (rr.charges == nil or rr.charges > r.max) then
-                lines[#lines + 1] = { r.label .. ': ? (try /info chariot)', WHITE }
+
+    -- Item rows, as set in Gil panel options (/info gil options): which rows, for which jobs
+    -- (main job, plus the sub job if that option is on), color steps, colors and text size.
+    local mainId, subId = 0, 0
+    pcall(function()
+        local pl = AshitaCore:GetMemoryManager():GetPlayer()
+        mainId = pl:GetMainJob() or 0
+        if (info.HasSubJob(pl)) then subId = pl:GetSubJob() or 0 end
+    end)
+    local cfg = info.tallycfg
+    local ringByKey = {}
+    for _, r in ipairs(RINGS) do ringByKey[r.key] = r end
+    for _, def in ipairs(cfg.Defs()) do
+        local c = cfg.Get(def)
+        if (c.on and cfg.ForJobs(c, mainId, subId)) then
+            local scale = cfg.Scale(c)
+            local text, n, col, have = nil, 0, nil, true
+            if (def.kind == 'id') then
+                n = tally[def.key] or 0
+                have = n > 0
+                text = def.label .. ': ' .. n .. (def.suffix or '')
+            elseif (def.kind == 'charged') then
+                local ci, ch = CHARGE_ITEMS[def.key], tally.charged[def.key]
+                if (ch == nil or ch.count == 0) then
+                    have, text = false, def.label .. ': 0/0'
+                elseif (ch.bad) then
+                    text, col = def.label .. ': ? (try /info charges)', WHITE
+                else
+                    n = ch.left
+                    text = def.label .. ': ' .. ch.left .. '/' .. (ch.count * ci.max)
+                end
+            elseif (def.kind == 'ring') then
+                local r, rr = ringByKey[def.key], (tally.rings or {})[def.key]
+                if (rr == nil or rr.count == 0) then
+                    have, text = false, def.label .. ': none'
+                elseif (rr.charges == nil or rr.charges > r.max) then
+                    text, col = def.label .. ': ? (try /info chariot)', WHITE
+                else
+                    n = rr.charges
+                    text = def.label .. ': ' .. rr.charges .. ' / ' .. r.max
+                end
             else
-                local col = (rr.charges >= 2) and GREEN or ((rr.charges == 1) and ORANGE or RED)
-                lines[#lines + 1] = { r.label .. ': ' .. rr.charges .. ' / ' .. r.max, col }
+                n = (tally.foodCount or {})[def.name] or 0
+                have = n > 0
+                text = def.label .. ': ' .. n
             end
-            AddRecast(r.label, rr.coolAt, rr.readyCount)
+            if (not (c.hideNone and not have)) then
+                lines[#lines + 1] = { text, col or cfg.Color(c, n), nil, 0, def.food and 4 or nil, scale }
+                if (def.kind == 'ring') then
+                    local rr = (tally.rings or {})[def.key]
+                    if (rr ~= nil) then AddRecast(def.label, rr.coolAt, rr.readyCount, scale) end
+                elseif (def.kind == 'charged') then
+                    local ch = tally.charged[def.key]
+                    if (ch ~= nil) then AddRecast(def.label, ch.coolAt, ch.readyCount, scale) end
+                end
+            end
         end
-    end
-    -- Job food for the current main job, always the bottom row (rank 4 in the sort below).
-    if (tally.food ~= nil) then
-        for _, f in ipairs(tally.food) do
-            local n = (tally.foodCount or {})[f.name] or 0
-            local col = (f.colors == 'tool') and ToolColor(n) or StockColor(n)
-            lines[#lines + 1] = { f.label .. ': ' .. n, col, nil, 0, 4 }
-        end
-    end
-    for key, ci in pairs(CHARGE_ITEMS) do
-        local c = tally.charged[key]
-        if (c ~= nil) then AddRecast(ci.label, c.coolAt, c.readyCount) end
     end
 
     -- Gil is always first and Total gil second; every other row follows A-Z by label (the text
@@ -4690,7 +4923,11 @@ local function DrawTallyWindow()
 
     -- Width of the collapsed panel (Gil, Total gil and its button), worked out before collapsing.
     local smallBtnW = math.max(TextWidth('Hide'), TextWidth('Show')) + 8
-    local smallW = math.max(TextWidth(lines[1][1]), TextWidth(lines[2][1]), TextWidth(lines[1][1]) + 10 + smallBtnW)
+    -- Each row can have its own text size (l[6], 1 = normal), set in Gil panel options.
+    local baseLineH = imgui.GetTextLineHeightWithSpacing()
+    local function LW(l) return TextWidth(l[1]) * (l[6] or 1) end
+    local function LH(l) return baseLineH * (l[6] or 1) end
+    local smallW = math.max(LW(lines[1]), LW(lines[2]), LW(lines[1]) + 10 + smallBtnW)
 
     -- Collapsed with the Hide button on the Gil row: only Gil and Total gil are shown.
     if (tallyPos.collapsed) then
@@ -4698,9 +4935,13 @@ local function DrawTallyWindow()
     end
 
     local dl = imgui.GetBackgroundDrawList()
-    local lineH = imgui.GetTextLineHeightWithSpacing()
+    local lineH = baseLineH
     local w = 0
-    for _, l in ipairs(lines) do w = math.max(w, TextWidth(l[1])) end
+    local totalH = 0
+    for _, l in ipairs(lines) do
+        w = math.max(w, LW(l))
+        totalH = totalH + LH(l)
+    end
 
     -- The full panel and the collapsed one (Gil, Total gil, Show) each have their own saved spot:
     -- Shift + drag moves whichever one is showing, and Hide / Show jumps to the other one's spot.
@@ -4711,12 +4952,12 @@ local function DrawTallyWindow()
     local btnLabel = tallyPos.collapsed and 'Show' or 'Hide'
     local btnW = math.max(TextWidth('Hide'), TextWidth('Show')) + 8
     local btnGap = 10
-    w = math.max(w, TextWidth(lines[1][1]) + btnGap + btnW)
+    w = math.max(w, LW(lines[1]) + btnGap + btnW)
     local btnX1, btnY1 = px + w - btnW, py - 1
-    local btnX2, btnY2 = btnX1 + btnW, btnY1 + lineH - 2
+    local btnX2, btnY2 = btnX1 + btnW, btnY1 + LH(lines[1]) - 2
 
     local SEP_GAP = tallyPos.collapsed and 0 or 8 -- extra space under the two gil rows, where the faint separator line sits
-    local h = #lines * lineH + 6 + SEP_GAP
+    local h = totalH + 6 + SEP_GAP
 
     -- While the full panel is showing, the collapsed panel's button stays where it was and reads
     -- Hide, so the panel can be collapsed from there too. Only when the collapsed panel has its
@@ -4764,22 +5005,31 @@ local function DrawTallyWindow()
     if (tallyDrag ~= nil) then -- follow the mouse this frame too
         if (tallyPos.collapsed and tallyPos.cx ~= nil) then x, y = tallyPos.cx, tallyPos.cy else x, y = tallyPos.x, tallyPos.y end
         btnX1, btnY1 = x + w - btnW, y - 1
-        btnX2, btnY2 = btnX1 + btnW, btnY1 + lineH - 2
+        btnX2, btnY2 = btnX1 + btnW, btnY1 + LH(lines[1]) - 2
     end
     -- Full panel: a faint grey background that is more solid, so the text is always easy to read.
     -- Collapsed panel (Gil, Total gil, Show): the lighter see-through black.
     local bg = tallyPos.collapsed and { 0, 0, 0, 0.5 } or { 0.22, 0.22, 0.22, 0.85 }
-    dl:AddRectFilled({ x - 6, y - 4 }, { x + w + 6, y + #lines * lineH + 2 + SEP_GAP },
+    dl:AddRectFilled({ x - 6, y - 4 }, { x + w + 6, y + totalH + 2 + SEP_GAP },
         imgui.GetColorU32(bg), 4)
     if (not tallyPos.collapsed) then
-        local sepY = y + 2 * lineH + SEP_GAP / 2 - 2
+        local sepY = y + LH(lines[1]) + LH(lines[2]) + SEP_GAP / 2 - 2
         dl:AddLine({ x - 2, sepY }, { x + w + 2, sepY }, imgui.GetColorU32({ 1, 1, 1, 0.12 }), 1)
     end
     dl:AddRectFilled({ btnX1, btnY1 }, { btnX2, btnY2 },
         imgui.GetColorU32(btnHover and { 0.35, 0.45, 0.65, 0.9 } or { 0.25, 0.3, 0.45, 0.8 }), 3)
     dl:AddText({ btnX1 + (btnW - TextWidth(btnLabel)) / 2, btnY1 + 1 }, imgui.GetColorU32({ 1, 1, 1, 1 }), btnLabel)
+    local ty = y
     for i, l in ipairs(lines) do
-        dl:AddText({ x, y + (i - 1) * lineH + (i > 2 and SEP_GAP or 0) }, imgui.GetColorU32(l[2]), l[1])
+        local pos = { x, ty + (i > 2 and SEP_GAP or 0) }
+        local col = imgui.GetColorU32(l[2])
+        local sc = l[6] or 1
+        -- Bigger or smaller text uses the font-and-size form of AddText; if this imgui build
+        -- doesn't have it, the row is drawn at the normal size.
+        if (sc == 1 or not pcall(function() dl:AddText(imgui.GetFont(), imgui.GetFontSize() * sc, pos, col, l[1]) end)) then
+            dl:AddText(pos, col, l[1])
+        end
+        ty = ty + LH(l)
     end
 
     -- The separate Hide button at the collapsed panel's spot (recomputed in case it was just dragged).
@@ -5005,7 +5255,9 @@ ashita.events.register('command', 'infoexporter_command_cb', function(e)
     elseif (arg == 'exp') then
         info.SetExpBoost(args[3], args[4])
     elseif (arg == 'gil') then
-        if (args[3] == 'pos' and tonumber(args[4]) and tonumber(args[5])) then
+        if (args[3] == 'options' or args[3] == 'config') then
+            info.tallycfg.Toggle()
+        elseif (args[3] == 'pos' and tonumber(args[4]) and tonumber(args[5])) then
             -- Moves whichever panel is showing: the full one, or the collapsed one.
             if (tallyPos.collapsed) then
                 tallyPos.cx, tallyPos.cy = tonumber(args[4]), tonumber(args[5])

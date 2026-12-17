@@ -63,6 +63,17 @@ This panel is always on screen and is drawn behind other windows. It shows:
 - **Hide button at the small panel's spot:** while the full panel is open, the small panel's button stays where it was and reads **Hide**. You can collapse the panel from there or from the full panel's own Hide. Shift + drag that button to move the small panel's spot.
 - The full panel has a faint grey background so its text is easy to read. The small panel uses a lighter, see-through black.
 
+
+### Gil panel options
+
+Click **Gil panel options** above the tabs (or type `/info gil options`) to choose what shows under Gil and Total gil:
+
+- turn each item row on or off, and hide it when you have none;
+- pick the jobs it shows for (none picked = every job), with **Also show rows picked for my sub job**;
+- set the counts where the text changes color (low / middle / high) and the three colors;
+- set the text size for the whole panel or for one row;
+- add any item by its exact in-game name. Settings are saved in `tally_items.lua`.
+
 ## Bottom bar
 
 The bottom bar shows your job, EXP, EXP/hr and TNL. While an EXP boost buff is on, it also shows how much boost you have left.
