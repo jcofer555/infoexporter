@@ -3579,7 +3579,10 @@ local function DrawInfoWindow()
                 end
                 if (imgui.BeginTabItem('Jobs')) then
                     if (imgui.BeginTable('jobs', 2, ImGuiTableFlags_RowBg)) then
-                        for _, id in ipairs(SortedKeys(JobNames)) do
+                        -- Jobs in alphabetical order (BLM, BLU, BRD, ...).
+                        local jobOrder = SortedKeys(JobNames)
+                        table.sort(jobOrder, function(x, y) return JobNames[x] < JobNames[y] end)
+                        for _, id in ipairs(jobOrder) do
                             imgui.TableNextRow()
                             imgui.TableSetColumnIndex(0); imgui.Text(JobNames[id])
                             imgui.TableSetColumnIndex(1); imgui.Text(tostring(d.jobs[id] or 0))
