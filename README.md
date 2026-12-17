@@ -48,11 +48,10 @@ This panel is always on screen and is drawn behind other windows. It shows:
 - Instant Warp and Instant Reraise
 - Chariot Band (3 charges), Emperor Band (5 charges) and Empress Band (10 charges). A ring only shows if you own it, and each one has its own recast countdown.
 - Warp Cudgel, Reraise Earring and Reraise Hairpin uses (added up across every copy you own)
-- Food rows for your current main job, always at the bottom:
+- A food row for your current main job, always at the bottom:
   - **BST:** Tuna Sushi, with the Silent Oil colors.
   - **PLD:** Ikra Gunkan, with the Silent Oil colors.
   - **WHM and SMN:** Wizard Cookie, with the Shihei colors.
-  - **NIN:** Meat Jerky and Selbina Milk, with the Silent Oil colors, and Garlic Cracker, with the Shihei colors.
 
 **Controls:**
 
