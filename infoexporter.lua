@@ -780,7 +780,7 @@ function info.CollectInfo()
         mp = SafeCall(player, { 'GetMPMax' }),
         mainjob = SafeCall(player, { 'GetMainJob' }),
         mainlvl = SafeCall(player, { 'GetMainJobLevel' }),
-        subjob = SafeCall(player, { 'GetSubJob' }),
+        subjob = info.HasSubJob(player) and SafeCall(player, { 'GetSubJob' }) or 0,
         sublvl = SafeCall(player, { 'GetSubJobLevel' }),
         atk = SafeCall(player, { 'GetAttack' }),
         def = SafeCall(player, { 'GetDefense' }),
@@ -1203,6 +1203,19 @@ end
 -- ===== end EXP boost tracker =====
 
 -- "WAR 30 / NIN 15" from saved job ids and levels.
+-- True only if the character really has a sub job. The game can report one (e.g. MNK 1) before
+-- sub jobs are unlocked; unlocking needs a job at level 18, so with no job that high there is none.
+function info.HasSubJob(player)
+    local ok, has = pcall(function()
+        if (player:GetSubJob() <= 0 or player:GetSubJobLevel() <= 0) then return false end
+        for id = 1, 22 do
+            if ((player:GetJobLevel(id) or 0) >= 18) then return true end
+        end
+        return false
+    end)
+    return ok and has == true
+end
+
 function info.JobText(main, mainlvl, sub, sublvl)
     local job = (JobNames[main] or '?') .. ' ' .. tostring(mainlvl or 0)
     if ((sub or 0) > 0 and (sublvl or 0) > 0) then -- no sub job: just the main job
@@ -4147,10 +4160,10 @@ local function DrawBarContents()
     local job = (JobNames[mainId] or '?') .. tostring(realMain)
     -- No sub job (not unlocked or none set) shows just the main job, e.g. "THF1".
     local sub = player:GetSubJob()
-    if (sub > 0 and SafeCall(player, { 'GetSubJobLevel' }) > 0) then
+    if (sub > 0 and info.HasSubJob(player)) then
         local realSub = SafeCall(player, { 'GetJobLevel' }, sub)
         if (realSub <= 0) then realSub = player:GetSubJobLevel() else realSub = math.min(realSub, math.floor(realMain / 2)) end
-        job = job .. ' / ' .. (JobNames[sub] or '?') .. tostring(realSub)
+        if (realSub >= 1) then job = job .. ' / ' .. (JobNames[sub] or '?') .. tostring(realSub) end
     end
 
     local cur = SafeCall(player, { 'GetExpCurrent' })
