@@ -1203,15 +1203,10 @@ end
 -- ===== end EXP boost tracker =====
 
 -- "WAR 30 / NIN 15" from saved job ids and levels.
--- True only if the character really has a sub job. The game can report one (e.g. MNK 1) before
--- sub jobs are unlocked; unlocking needs a job at level 18, so with no job that high there is none.
+-- True if a sub job is set (the game reports job 0 / level 0 when there is none).
 function info.HasSubJob(player)
     local ok, has = pcall(function()
-        if (player:GetSubJob() <= 0 or player:GetSubJobLevel() <= 0) then return false end
-        for id = 1, 22 do
-            if ((player:GetJobLevel(id) or 0) >= 18) then return true end
-        end
-        return false
+        return player:GetSubJob() > 0 and player:GetSubJobLevel() > 0
     end)
     return ok and has == true
 end
@@ -4162,8 +4157,9 @@ local function DrawBarContents()
     local sub = player:GetSubJob()
     if (sub > 0 and info.HasSubJob(player)) then
         local realSub = SafeCall(player, { 'GetJobLevel' }, sub)
-        if (realSub <= 0) then realSub = player:GetSubJobLevel() else realSub = math.min(realSub, math.floor(realMain / 2)) end
-        if (realSub >= 1) then job = job .. ' / ' .. (JobNames[sub] or '?') .. tostring(realSub) end
+        -- Sub job level is half the main (rounded down) but never below 1, like the game shows.
+        if (realSub <= 0) then realSub = player:GetSubJobLevel() else realSub = math.max(1, math.min(realSub, math.floor(realMain / 2))) end
+        job = job .. ' / ' .. (JobNames[sub] or '?') .. tostring(realSub)
     end
 
     local cur = SafeCall(player, { 'GetExpCurrent' })
