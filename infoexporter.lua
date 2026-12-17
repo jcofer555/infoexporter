@@ -2551,6 +2551,13 @@ local TEMPLATES = {
     'Hello, do you need a {main}? Can join right away',
 }
 
+-- Separators to put between jobs in {jobs}: { label shown, text used }. The pick is saved under
+-- '__separator' in lfp_settings.lua.
+local SEPARATORS = {
+    { 'Slash  (NIN28/THF16)', '/' }, { 'Space  (NIN28 THF16)', ' ' }, { 'Dash  (NIN28-THF16)', '-' },
+    { 'Comma  (NIN28, THF16)', ', ' }, { 'Spaced slash  (NIN28 / THF16)', ' / ' },
+}
+
 -- { label, command, key }
 local CHANNELS = {
     { 'Say', '/s', 'say' }, { 'Party', '/p', 'party' }, { 'Linkshell', '/l', 'ls' },
@@ -2626,7 +2633,8 @@ local function BuildMessage(levels, mainId)
     for _, id in ipairs(SortedKeys(JobNames)) do
         if (S.jobs[id] and (levels[id] or 0) > 0) then parts[#parts + 1] = JobNames[id] .. tostring(levels[id]) end
     end
-    local jobs = table.concat(parts, '/')
+    local sep = SEPARATORS[tonumber(S.all.__separator) or 1] or SEPARATORS[1]
+    local jobs = table.concat(parts, sep[2])
     local main = (JobNames[mainId] or '?') .. tostring(levels[mainId] or '')
     local msg = S.message[1]:gsub('{jobs}', function() return jobs end):gsub('{main}', function() return main end)
     return msg, #parts
@@ -2749,6 +2757,17 @@ local function Draw()
             S.template = 0
             S.status = 'Templates reset to the defaults.'
         end
+    end
+    local sepIdx = tonumber(S.all.__separator) or 1
+    imgui.SetNextItemWidth(360)
+    if (imgui.BeginCombo('Job separator##lfp', (SEPARATORS[sepIdx] or SEPARATORS[1])[1])) then
+        for i, sp in ipairs(SEPARATORS) do
+            if (imgui.Selectable(sp[1] .. '##lfpsep' .. i, i == sepIdx)) then
+                S.all.__separator = (i ~= 1) and i or nil
+                Save()
+            end
+        end
+        imgui.EndCombo()
     end
     imgui.TextDisabled('{jobs} = picked jobs with levels, {main} = your main job')
     local msg, njobs = BuildMessage(levels, mainId)
