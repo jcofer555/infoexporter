@@ -4,7 +4,7 @@ An Ashita v4 addon for HorizonXI. It keeps a record of every character you log i
 
 ## Install
 
-1. Put `infoexporter.lua` in `addons\infoexporter\` (the full path is `addons\infoexporter\infoexporter.lua`).
+1. Copy this whole repo into `addons\infoexporter\`, so you have `addons\infoexporter\infoexporter.lua`, `slips.lua` and the `metrics\` folder side by side.
 2. Optional: put `log_names.lua` next to it, or in `config\addons\infoexporter\`. It holds the quest and mission names shown on the Quests and Missions tabs.
 3. In game, type `/addon load infoexporter`.
 
@@ -99,10 +99,8 @@ The Metrics tab runs the Metrics addon by Metra inside this window. You get its 
 
 **Setup:**
 
-1. Keep the Metrics folder installed. InfoExporter loads the Metrics code from the first of these folders that it finds:
-   1. `addons\infoexporter\metrics\` (a copy of the metrics folder)
-   2. `addons\metrics\` (the normal Metrics install)
-2. Unload the standalone addon with `/addon unload metrics`. Otherwise Metrics runs twice.
+1. Nothing to install: the Metrics code ships with InfoExporter in `addons\infoexporter\metrics\` (Metra's Metrics, BSD licensed; see `metrics\LICENSE.txt`). The separate Metrics addon isn't needed and can be deleted.
+2. If the separate Metrics addon is still installed, don't load it (`/addon unload metrics`). Otherwise Metrics runs twice.
 3. Set up your Metrics settings again from the Settings tab. This copy saves its settings under infoexporter's settings folder. Exports still go to `config\Metrics\`.
 
 Metrics commands such as `/met reset` and `/met nano` still work. If the tab shows an error, copy its text so it can be fixed.
@@ -139,5 +137,4 @@ Metrics settings are stored in Ashita's per-character settings folders under `co
 ## Requirements
 
 - Ashita v4 (HorizonXI)
-- Optional: the Find addon's `slips.lua`, to list items on storage slips. Keep the Find addon folder installed, or copy `slips.lua` next to `infoexporter.lua`.
-- Optional: the Metrics addon folder, for the Metrics tab.
+- Nothing else. InfoExporter doesn't need any other addon: the storage slip list (`slips.lua`) and the Metrics code (`metrics\`) ship in its own folder. Keep the whole `addons\infoexporter\` folder together.

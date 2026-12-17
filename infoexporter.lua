@@ -2036,8 +2036,7 @@ local Items = (function()
 -- Works like the Find addon: every character's bags are saved to their own file (under
 -- config\addons\infoexporter\items\) and this tab searches them. The saved list is refreshed a few
 -- seconds after your inventory changes and after zoning. Items stored on storage slips are listed
--- too, which needs Find's slips.lua: keep the Find addon installed, or copy slips.lua next to
--- infoexporter.lua.
+-- too, using the slips.lua that ships next to infoexporter.lua.
 local ITEMS_LANG = 1
 local ITEMS_ALL = 'All Characters'
 local ITEMS_SAVE_DELAY = 3  -- seconds without inventory packets before saving
@@ -2061,11 +2060,12 @@ local ItemsUI = {
 }
 
 local itemSlips = nil -- table from slips.lua, or false if it could not be found
+-- slips.lua ships in infoexporter's own folder (no Find addon needed).
 local function ItemsLoadSlips()
     if (itemSlips ~= nil) then return itemSlips end
     local paths = {}
     if (addon ~= nil and type(addon.path) == 'string') then paths[#paths + 1] = addon.path .. 'slips.lua' end
-    paths[#paths + 1] = AshitaCore:GetInstallPath() .. 'addons\\find\\slips.lua'
+    paths[#paths + 1] = AshitaCore:GetInstallPath() .. 'addons\\infoexporter\\slips.lua'
     for _, path in ipairs(paths) do
         local chunk = loadfile(path)
         if (chunk ~= nil) then
@@ -2486,7 +2486,7 @@ local function DrawItems()
     end
     imgui.Text(status)
     if (ItemsLoadSlips() == false) then
-        imgui.TextDisabled('Items on storage slips are not listed: slips.lua was not found (keep the Find addon installed, or copy slips.lua next to infoexporter.lua).')
+        imgui.TextDisabled('Items on storage slips are not listed: slips.lua was not found (it should be next to infoexporter.lua).')
     end
     imgui.Separator()
     ItemsDrawResults()
@@ -3754,25 +3754,24 @@ end
 
 -- ===== Metrics tab =====
 -- Runs a copy of the Metrics addon (by Metra) inside this addon and draws it in the Metrics tab.
--- The Metrics code itself is not copied into this file: it is loaded from a Metrics folder, the
--- first one found of
---   addons\infoexporter\metrics\   (a copy of the metrics folder placed next to this file)
---   addons\metrics\                (the normal Metrics install)
--- Unload the standalone Metrics addon (/addon unload metrics) so it is not running twice.
+-- The Metrics code ships with infoexporter in addons\infoexporter\metrics\ (a copy of Metra's Metrics,
+-- BSD licensed, notices kept in its files), so the separate Metrics addon is not needed. If it is
+-- still installed, don't load it (/addon unload metrics) so it is not running twice.
 -- Its settings are saved under config\addons\infoexporter\ and its exports in config\Metrics\.
 -- Kept in the `info` table, not a new local, because the main chunk is near the 200 local limit.
 info.metrics = (function()
     local M = { ok = false, err = nil, dir = nil }
 
     local install = AshitaCore:GetInstallPath()
-    for _, d in ipairs({ install .. 'addons\\infoexporter\\metrics\\', install .. 'addons\\metrics\\' }) do
+    local own = (addon ~= nil and type(addon.path) == 'string') and (addon.path .. 'metrics\\') or nil
+    for _, d in ipairs({ own or '', install .. 'addons\\infoexporter\\metrics\\' }) do
         if (ashita.fs.exists(d .. 'initialization.lua') and ashita.fs.exists(d .. 'handlers\\_handler.lua')) then
             M.dir = d
             break
         end
     end
     if (M.dir == nil) then
-        M.err = 'Metrics folder not found (looked in addons\\infoexporter\\metrics and addons\\metrics).'
+        M.err = 'Metrics files not found: the metrics folder should be inside addons\\infoexporter\\.'
         return M
     end
 
