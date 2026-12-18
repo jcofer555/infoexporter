@@ -4036,14 +4036,14 @@ local function DayStart(t)
     return os.time(d)
 end
 
-local function DateOk(t)
-    if (H.fMonth) then return os.date('%Y-%m', t) == H.fMonth end
-    if (H.fDate == 0) then return true end
+local function DateOk(S, t)
+    if (S.fMonth) then return os.date('%Y-%m', t) == S.fMonth end
+    if (S.fDate == 0) then return true end
     local today = DayStart(os.time())
-    if (H.fDate == 1) then return t >= today end
-    if (H.fDate == 2) then return t >= today - 86400 and t < today end
-    if (H.fDate == 3) then return t >= today - 6 * 86400 end
-    if (H.fDate == 4) then return t >= today - 29 * 86400 end
+    if (S.fDate == 1) then return t >= today end
+    if (S.fDate == 2) then return t >= today - 86400 and t < today end
+    if (S.fDate == 3) then return t >= today - 6 * 86400 end
+    if (S.fDate == 4) then return t >= today - 29 * 86400 end
     return true
 end
 
@@ -4076,6 +4076,23 @@ local function SortedSet(set)
     for k in pairs(set) do t[#t + 1] = k end
     table.sort(t, function(a, b) return a:lower() < b:lower() end)
     return t
+end
+
+local function MonthLabel(ym)
+    return os.date('%B %Y', os.time({ year = tonumber(ym:sub(1, 4)), month = tonumber(ym:sub(6, 7)), day = 1, hour = 12 }))
+end
+
+-- Date dropdown: All dates, Today, Yesterday, Last 7 / 30 days, then each month in `months`
+-- (a set of 'YYYY-MM'), newest first. Keeps its choice in S.fDate / S.fMonth.
+local function DateCombo(id, S, months)
+    local list = {}
+    for i, v in ipairs(DATES) do list[#list + 1] = { v, i - 1 } end
+    local mlist = SortedSet(months)
+    for i = #mlist, 1, -1 do list[#list + 1] = { MonthLabel(mlist[i]), nil, mlist[i] } end
+    local p = Combo(id, 'Date', S.fMonth and MonthLabel(S.fMonth) or DATES[(S.fDate or 0) + 1], list)
+    if (p) then
+        if (p[3]) then S.fMonth, S.fDate = p[3], 0 else S.fMonth, S.fDate = nil, p[2] end
+    end
 end
 
 local function Draw()
@@ -4118,18 +4135,7 @@ local function Draw()
     if (p) then H.fWho = p[2] end
 
     imgui.Text('Date:'); imgui.SameLine(LX)
-    list = {}
-    for i, v in ipairs(DATES) do list[#list + 1] = { v, i - 1 } end
-    local mlist = SortedSet(months)
-    for i = #mlist, 1, -1 do list[#list + 1] = { os.date('%B %Y', os.time({ year = tonumber(mlist[i]:sub(1, 4)), month = tonumber(mlist[i]:sub(6, 7)), day = 1, hour = 12 })), nil, mlist[i] } end
-    local dateLabel = DATES[H.fDate + 1]
-    if (H.fMonth) then
-        dateLabel = os.date('%B %Y', os.time({ year = tonumber(H.fMonth:sub(1, 4)), month = tonumber(H.fMonth:sub(6, 7)), day = 1, hour = 12 }))
-    end
-    p = Combo('##ghdate', 'Date', dateLabel, list)
-    if (p) then
-        if (p[3]) then H.fMonth, H.fDate = p[3], 0 else H.fMonth, H.fDate = nil, p[2] end
-    end
+    DateCombo('##ghdate', H, months)
 
     imgui.Text('Text search:'); imgui.SameLine(LX)
     imgui.SetNextItemWidth(220)
@@ -4150,7 +4156,7 @@ local function Draw()
         local ok = (H.fDir == 0 or (H.fDir == 1 and d > 0) or (H.fDir == 2 and d < 0))
             and (H.fSrc == nil or (r.src or 'Other') == H.fSrc)
             and (H.fWho == nil or r.who == H.fWho)
-            and DateOk(r.t or 0)
+            and DateOk(H, r.t or 0)
         if (ok and q ~= '') then
             local hay = ((r.who or '') .. ' ' .. (r.src or '') .. ' ' .. x.char .. ' ' .. tostring(math.abs(d))):lower()
             ok = hay:find(q, 1, true) ~= nil
@@ -4204,9 +4210,311 @@ local function Draw()
     end
 end
 
-return { Tick = Tick, Draw = Draw, OnPacketIn = OnPacketIn, OnPacketOut = OnPacketOut, OnText = OnText, H = H }
+return { Tick = Tick, Draw = Draw, OnPacketIn = OnPacketIn, OnPacketOut = OnPacketOut, OnText = OnText, H = H,
+    Combo = Combo, SortedSet = SortedSet, DateCombo = DateCombo, DateOk = DateOk }
 end)()
 -- ===== end Gil History tab =====
+-- ===== Exp History tab =====
+-- Every EXP or limit point gain (and EXP lost on death, and level ups) read from chat, saved as a
+-- row: date and time, amount, type, EXP chain number, what it came from (the monster defeated just
+-- before, or a training regime) and your job and level then. Saved per character in exp_history.lua.
+info.exphist = (function()
+local FILE = infoDir .. '\\exp_history.lua'
+local MAX_ROWS = 5000
+local G = info.gilhist
+local X = {
+    all = nil,              -- { [char] = { rows = { {t, a, k, c, src, job} } } }  k = kind
+    lastKill = nil,         -- { at, name }
+    regimeAt = -1000,
+    dirty = false, saveAt = 0,
+    fChar = nil, fKind = nil, fSrc = nil, fJob = nil, fDate = 0, fMonth = nil,
+    search = { '' },
+}
+local KINDS = { 'EXP', 'Limit points', 'EXP lost', 'Level up', 'Level down' }
+
+local function Load()
+    local saved = ReadInfo(FILE)
+    X.all = (type(saved) == 'table') and saved or {}
+end
+
+local function Save()
+    ashita.fs.create_dir(infoDir)
+    local f = io.open(FILE, 'w')
+    if (not f) then return end
+    f:write('return ' .. Serialize(X.all))
+    f:close()
+    X.dirty = false
+end
+
+local function JobNow()
+    local ok, txt = pcall(function()
+        local p = AshitaCore:GetMemoryManager():GetPlayer()
+        return (JobNames[p:GetMainJob()] or '?') .. tostring(p:GetMainJobLevel() or '')
+    end)
+    return ok and txt or nil
+end
+
+local function Add(kind, amount, chain)
+    local me = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (me == nil or me == '') then return end
+    if (X.all == nil) then Load() end
+    local e = X.all[me]
+    if (e == nil) then e = { rows = {} }; X.all[me] = e end
+    e.rows = e.rows or {}
+    local now = os.clock()
+    local src
+    if (kind == 'EXP lost' or kind == 'Level down') then
+        src = 'Death'
+    elseif (now - X.regimeAt <= 10) then
+        src = 'Training regime'
+    elseif (X.lastKill and now - X.lastKill.at <= 30) then
+        src = X.lastKill.name
+    else
+        src = 'Other'
+    end
+    e.rows[#e.rows + 1] = { t = os.time(), a = amount, k = kind, c = chain, src = src, job = JobNow() }
+    while (#e.rows > MAX_ROWS) do table.remove(e.rows, 1) end
+    -- Saved a few seconds later so a burst of messages is written once.
+    X.dirty, X.saveAt = true, now + 3
+end
+
+local function OnText(e)
+    if (ChatModes[(e.mode or 0) % 256]) then return end -- players talking
+    local line = CleanLine(tostring(e.message or ''))
+    if (line == '') then return end
+    local me = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (me == nil or me == '') then return end
+
+    local mob = line:match(' defeats the (.-)%.') or line:match(' defeat the (.-)%.')
+    if (mob ~= nil) then X.lastKill = { at = os.clock(), name = mob }; return end
+    if (line:lower():find('training regime')) then X.regimeAt = os.clock() end
+
+    local chain = tonumber(line:match('[Cc]hain #(%d+)'))
+    local who, n = line:match('(%a+) gains? (%d+) experience points?')
+    if (who == me) then Add('EXP', tonumber(n), chain); return end
+    who, n = line:match('(%a+) gains? (%d+) limit points?')
+    if (who == me) then Add('Limit points', tonumber(n), chain); return end
+    who = line:match('(%a+) gains? a limit point')
+    if (who == me) then Add('Limit points', 1, chain); return end
+    who, n = line:match('(%a+) loses? (%d+) experience points?')
+    if (who == me) then Add('EXP lost', -tonumber(n), nil); return end
+    who, n = line:match('(%a+) attains? level (%d+)')
+    if (who == me) then Add('Level up', tonumber(n), nil); return end
+    who, n = line:match('(%a+) falls? to level (%d+)')
+    if (who == me) then Add('Level down', tonumber(n), nil); return end
+end
+
+local function Tick()
+    if (X.dirty and os.clock() >= X.saveAt) then Save() end
+end
+
+local function IsLevel(k) return k == 'Level up' or k == 'Level down' end
+
+local function Draw()
+    if (X.all == nil) then Load() end
+    local rows = {}
+    local chars, srcs, jobs, months = {}, {}, {}, {}
+    for char, e in pairs(X.all) do
+        chars[char] = true
+        if (type(e) == 'table' and type(e.rows) == 'table' and (X.fChar == nil or X.fChar == char)) then
+            for _, r in ipairs(e.rows) do
+                rows[#rows + 1] = { char = char, r = r }
+                srcs[r.src or 'Other'] = true
+                if (r.job) then jobs[(r.job:match('^%a+'))] = true end
+                months[os.date('%Y-%m', r.t or 0)] = true
+            end
+        end
+    end
+    table.sort(rows, function(a, b) return (a.r.t or 0) > (b.r.t or 0) end)
+
+    local LX = 110
+    local p, list
+    imgui.Text('Character:'); imgui.SameLine(LX)
+    list = { { 'All characters' } }
+    for _, c in ipairs(G.SortedSet(chars)) do list[#list + 1] = { c, c } end
+    p = G.Combo('##xhchar', 'Character', X.fChar or 'All characters', list)
+    if (p) then X.fChar = p[2] end
+
+    imgui.Text('Type:'); imgui.SameLine(LX)
+    list = { { 'All types' } }
+    for _, k in ipairs(KINDS) do list[#list + 1] = { k, k } end
+    p = G.Combo('##xhkind', 'Type', X.fKind or 'All types', list)
+    if (p) then X.fKind = p[2] end
+
+    imgui.Text('From:'); imgui.SameLine(LX)
+    list = { { 'Anything' } }
+    for _, s in ipairs(G.SortedSet(srcs)) do list[#list + 1] = { s, s } end
+    p = G.Combo('##xhsrc', 'From', X.fSrc or 'Anything', list)
+    if (p) then X.fSrc = p[2] end
+
+    imgui.Text('Job:'); imgui.SameLine(LX)
+    list = { { 'All jobs' } }
+    for _, s in ipairs(G.SortedSet(jobs)) do list[#list + 1] = { s, s } end
+    p = G.Combo('##xhjob', 'Job', X.fJob or 'All jobs', list)
+    if (p) then X.fJob = p[2] end
+
+    imgui.Text('Date:'); imgui.SameLine(LX)
+    G.DateCombo('##xhdate', X, months)
+
+    imgui.Text('Text search:'); imgui.SameLine(LX)
+    imgui.SetNextItemWidth(220)
+    imgui.InputText('##xhsearch', X.search, 64)
+    imgui.SameLine(); imgui.TextDisabled('monster, job or amount')
+
+    if (imgui.Button('Clear filters##xh')) then
+        X.fChar, X.fKind, X.fSrc, X.fJob, X.fDate, X.fMonth, X.search[1] = nil, nil, nil, nil, 0, nil, ''
+    end
+    imgui.Separator()
+
+    local q = X.search[1]:lower():gsub(',', '')
+    local shown, exp, lp, kills = {}, 0, 0, 0
+    for _, x in ipairs(rows) do
+        local r = x.r
+        local ok = (X.fKind == nil or r.k == X.fKind)
+            and (X.fSrc == nil or (r.src or 'Other') == X.fSrc)
+            and (X.fJob == nil or (r.job or ''):match('^%a+') == X.fJob)
+            and G.DateOk(X, r.t or 0)
+        if (ok and q ~= '') then
+            local hay = ((r.src or '') .. ' ' .. (r.job or '') .. ' ' .. (r.k or '') .. ' ' .. x.char .. ' ' .. tostring(r.a or '')):lower()
+            ok = hay:find(q, 1, true) ~= nil
+        end
+        if (ok) then
+            shown[#shown + 1] = x
+            if (r.k == 'EXP' or r.k == 'EXP lost') then exp = exp + (r.a or 0) end
+            if (r.k == 'Limit points') then lp = lp + (r.a or 0) end
+            if (r.k == 'EXP' or r.k == 'Limit points') then kills = kills + 1 end
+        end
+    end
+    imgui.Text(string.format('%d rows   EXP: %s   Limit points: %s   Average per gain: %s', #shown,
+        FormatNumber(exp), FormatNumber(lp), kills > 0 and FormatNumber(math.floor((exp + lp) / kills + 0.5)) or '0'))
+
+    if (#rows == 0) then
+        imgui.TextDisabled('No EXP recorded yet. Gains are saved from now on while the addon runs.')
+    end
+
+    local cols = { 'Date', 'Time', 'Character', 'Amount', 'Type', 'Chain', 'From', 'Job' }
+    local flags = bit.bor(ImGuiTableFlags_ScrollY, ImGuiTableFlags_RowBg, ImGuiTableFlags_Borders, ImGuiTableFlags_Resizable)
+    if (imgui.BeginTable('##exphist', #cols, flags, { 0, -4 })) then
+        imgui.TableSetupScrollFreeze(0, 1)
+        for _, c in ipairs(cols) do imgui.TableSetupColumn(c) end
+        local st = info.SortHeader('exphist', cols)
+        info.SortRows(shown, st, {
+            function(x) return x.r.t or 0 end,
+            function(x) return tonumber(os.date('%H%M%S', x.r.t or 0)) end,
+            function(x) return x.char end,
+            function(x) return x.r.a or 0 end,
+            function(x) return x.r.k end,
+            function(x) return x.r.c end,
+            function(x) return x.r.src or 'Other' end,
+            function(x) return x.r.job end,
+        })
+        for _, x in ipairs(shown) do
+            local r = x.r
+            imgui.TableNextRow()
+            imgui.TableSetColumnIndex(0); imgui.Text(os.date('%Y-%m-%d', r.t or 0))
+            imgui.TableSetColumnIndex(1); imgui.Text(os.date('%H:%M:%S', r.t or 0))
+            imgui.TableSetColumnIndex(2); imgui.Text(x.char)
+            imgui.TableSetColumnIndex(3)
+            if (IsLevel(r.k)) then
+                imgui.Text('Lv ' .. tostring(r.a or '?'))
+            elseif ((r.a or 0) < 0) then
+                imgui.TextColored({ 1.0, 0.5, 0.45, 1.0 }, '-' .. FormatNumber(-(r.a or 0)))
+            else
+                imgui.TextColored({ 0.45, 0.9, 0.45, 1.0 }, '+' .. FormatNumber(r.a or 0))
+            end
+            imgui.TableSetColumnIndex(4); imgui.Text(r.k or '')
+            imgui.TableSetColumnIndex(5); imgui.Text(r.c and ('#' .. r.c) or '')
+            imgui.TableSetColumnIndex(6); imgui.Text(r.src or 'Other')
+            imgui.TableSetColumnIndex(7); imgui.Text(r.job or '')
+        end
+        imgui.EndTable()
+    end
+end
+
+return { OnText = OnText, Tick = Tick, Draw = Draw, Save = Save, X = X }
+end)()
+-- ===== end Exp History tab =====
+-- ===== Settings tab =====
+-- Turns tabs and background checks on or off. Saved in window_settings.lua: hiddenTabs[name] and
+-- off[key]. A hidden History or Metrics tab also stops that tab's recording.
+info.settings = (function()
+local TABS = { 'Status', 'Jobs', 'Combat', 'Crafting', 'Magic', 'Rank', 'Currencies', 'Resets', 'Warps',
+    'Key Items', 'Quests', 'Missions', 'Items', 'LFP', 'Gil History', 'Exp History', 'Exp Camps', 'Metrics' }
+-- Tabs whose background work stops when the tab is hidden.
+local TAB_WORK = {
+    ['Items'] = 'saving bag contents for the Items tab and /find',
+    ['Gil History'] = 'recording gil changes',
+    ['Exp History'] = 'recording EXP gains',
+    ['Metrics'] = 'the damage parser running in the background',
+}
+local CHECKS = {
+    { 'tally', 'Gil panel', 'The small Gil / Total gil / items panel on screen' },
+    { 'bar', 'Bottom bar', 'The job and level bar at the bottom of the screen' },
+    { 'expboost', 'EXP boost tracking', 'Watches for Dedication / EXP boost effects' },
+    { 'currency', 'Currencies capture', 'Saves currencies when you open the Currencies menus' },
+    { 'conquest', 'Conquest capture', 'Saves conquest region owners from the server' },
+    { 'keyitems', 'Key item capture', 'Saves your key items from the server' },
+    { 'log', 'Quest and mission log capture', 'Saves your quest and mission log from the server (also used to tell if subjob is unlocked)' },
+    { 'fame', 'Fame and clamming from chat', 'Reads fame and clamming skill-up lines in chat' },
+}
+
+local function WS() return info.windowSettings or {} end
+
+local function Tab(name)
+    local h = WS().hiddenTabs
+    return not (h and h[name])
+end
+
+local function On(key)
+    local o = WS().off
+    return not (o and o[key])
+end
+
+local function Set(field, key, value)
+    info.windowSettings = info.windowSettings or {}
+    local t = info.windowSettings[field] or {}
+    t[key] = (not value) and true or nil
+    if (next(t) == nil) then t = nil end
+    info.windowSettings[field] = t
+    info.SaveWindowSettings()
+end
+
+local function Draw()
+    imgui.Text('Tabs')
+    imgui.TextDisabled('Untick a tab to hide it. Settings always stays.')
+    if (imgui.BeginTable('##settabs', 3)) then
+        for _, name in ipairs(TABS) do
+            imgui.TableNextColumn()
+            local v = { Tab(name) }
+            if (imgui.Checkbox(name .. '##settab', v)) then Set('hiddenTabs', name, v[1]) end
+            if (TAB_WORK[name] and imgui.IsItemHovered()) then
+                imgui.SetTooltip('Hiding this tab also stops ' .. TAB_WORK[name] .. '.')
+            end
+        end
+        imgui.EndTable()
+    end
+    imgui.Separator()
+    imgui.Text('Background checks')
+    imgui.TextDisabled('Untick to stop a check from running. Hover for what each one does.')
+    local aggro = { WS().aggroTint == true }
+    if (imgui.Checkbox('Aggro warning tint##setaggro', aggro)) then
+        info.windowSettings = info.windowSettings or {}
+        info.windowSettings.aggroTint = aggro[1] or nil
+        info.SaveWindowSettings()
+    end
+    if (imgui.IsItemHovered()) then imgui.SetTooltip('Same as the Aggro checkbox above the tabs') end
+    for _, c in ipairs(CHECKS) do
+        local v = { On(c[1]) }
+        if (imgui.Checkbox(c[2] .. '##setchk' .. c[1], v)) then Set('off', c[1], v[1]) end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip(c[3]) end
+    end
+    imgui.Spacing()
+    imgui.TextDisabled('Saved for next time. Changes take effect right away.')
+end
+
+return { Tab = Tab, On = On, Draw = Draw }
+end)()
+-- ===== end Settings tab =====
 -- ===== end Exp Camps tab =====
 
 -- ===== Aggro warning tint =====
@@ -4697,11 +5005,11 @@ local function DrawInfoWindow()
             info.DrawJobHeader(d)
             imgui.Separator()
             if (imgui.BeginTabBar('infotabs')) then
-                if (imgui.BeginTabItem('Status')) then
+                if (info.settings.Tab('Status') and imgui.BeginTabItem('Status')) then
                     DrawStatus(d)
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Jobs')) then
+                if (info.settings.Tab('Jobs') and imgui.BeginTabItem('Jobs')) then
                     if (imgui.BeginTable('jobs', 2, ImGuiTableFlags_RowBg)) then
                         imgui.TableSetupColumn('Job')
                         imgui.TableSetupColumn('Level')
@@ -4722,12 +5030,12 @@ local function DrawInfoWindow()
                     end
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Combat')) then
+                if (info.settings.Tab('Combat') and imgui.BeginTabItem('Combat')) then
                     info.DrawSkillsJob(d)
                     DrawSkillTable('combat', CombatSkills, d.combat, false)
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Crafting')) then
+                if (info.settings.Tab('Crafting') and imgui.BeginTabItem('Crafting')) then
                     info.DrawSkillsJob(d)
                     -- Clamming (HorizonXI's own skill) is listed with the crafts: ranks every 10 levels.
                     local craftNames, craftData = CraftSkills, d.crafts
@@ -4745,41 +5053,43 @@ local function DrawInfoWindow()
                     end
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Magic')) then
+                if (info.settings.Tab('Magic') and imgui.BeginTabItem('Magic')) then
                     info.DrawSkillsJob(d)
                     DrawSkillTable('magic', MagicSkills, d.magic, false)
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Rank')) then
+                if (info.settings.Tab('Rank') and imgui.BeginTabItem('Rank')) then
                     DrawRank(d)
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Currencies')) then
+                if (info.settings.Tab('Currencies') and imgui.BeginTabItem('Currencies')) then
                     DrawCurrencies(d)
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Resets')) then
+                if (info.settings.Tab('Resets') and imgui.BeginTabItem('Resets')) then
                     DrawResets(d)
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Warps')) then
+                if (info.settings.Tab('Warps') and imgui.BeginTabItem('Warps')) then
                     DrawWarps(d)
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Key Items')) then
+                if (info.settings.Tab('Key Items') and imgui.BeginTabItem('Key Items')) then
                     DrawKeyItems(d)
                     imgui.EndTabItem()
                 end
                 local logTabFlags = info.guides.TabFlags('quests')
                 local logTabOpen
-                if (logTabFlags ~= 0) then logTabOpen = imgui.BeginTabItem('Quests', nil, logTabFlags) else logTabOpen = imgui.BeginTabItem('Quests') end
+                if (not info.settings.Tab('Quests')) then logTabOpen = false
+                elseif (logTabFlags ~= 0) then logTabOpen = imgui.BeginTabItem('Quests', nil, logTabFlags) else logTabOpen = imgui.BeginTabItem('Quests') end
                 if (logTabOpen) then
                     DrawLog(d, 'quests', QuestAreas)
                     imgui.EndTabItem()
                 end
                 local logTabFlags = info.guides.TabFlags('missions')
                 local logTabOpen
-                if (logTabFlags ~= 0) then logTabOpen = imgui.BeginTabItem('Missions', nil, logTabFlags) else logTabOpen = imgui.BeginTabItem('Missions') end
+                if (not info.settings.Tab('Missions')) then logTabOpen = false
+                elseif (logTabFlags ~= 0) then logTabOpen = imgui.BeginTabItem('Missions', nil, logTabFlags) else logTabOpen = imgui.BeginTabItem('Missions') end
                 if (logTabOpen) then
                     DrawLog(d, 'missions', MissionAreas)
                     imgui.EndTabItem()
@@ -4788,7 +5098,9 @@ local function DrawInfoWindow()
                 local itemsFlags = info.selectItemsTab and (ImGuiTabItemFlags_SetSelected or 2) or 0
                 info.selectItemsTab = false
                 local itemsOpen
-                if (itemsFlags ~= 0) then
+                if (not info.settings.Tab('Items')) then
+                    itemsOpen = false
+                elseif (itemsFlags ~= 0) then
                     itemsOpen = imgui.BeginTabItem('Items', nil, itemsFlags)
                 else
                     itemsOpen = imgui.BeginTabItem('Items')
@@ -4797,20 +5109,28 @@ local function DrawInfoWindow()
                     Items.Draw()
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('LFP')) then
+                if (info.settings.Tab('LFP') and imgui.BeginTabItem('LFP')) then
                     info.lfp.Draw()
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Gil History')) then
+                if (info.settings.Tab('Gil History') and imgui.BeginTabItem('Gil History')) then
                     info.gilhist.Draw()
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Exp Camps')) then
+                if (info.settings.Tab('Exp History') and imgui.BeginTabItem('Exp History')) then
+                    info.exphist.Draw()
+                    imgui.EndTabItem()
+                end
+                if (info.settings.Tab('Exp Camps') and imgui.BeginTabItem('Exp Camps')) then
                     info.expcamps.Draw()
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Metrics')) then
+                if (info.settings.Tab('Metrics') and imgui.BeginTabItem('Metrics')) then
                     info.metrics.Draw()
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Settings')) then
+                    info.settings.Draw()
                     imgui.EndTabItem()
                 end
                 imgui.EndTabBar()
@@ -6036,11 +6356,13 @@ ashita.events.register('command', 'infoexporter_command_cb', function(e)
     end
 end)
 
-ashita.events.register('d3d_present', 'infoexporter_metrics_cb', function() info.metrics.Tick() end) -- before the window draws
+ashita.events.register('d3d_present', 'infoexporter_metrics_cb', function() if (info.settings.Tab('Metrics')) then info.metrics.Tick() end end) -- before the window draws
 ashita.events.register('d3d_present', 'infoexporter_present_cb', DrawInfoWindow)
-ashita.events.register('d3d_present', 'infoexporter_expbuff_cb', CheckDedicationBuff)
-ashita.events.register('d3d_present', 'infoexporter_bar_cb', DrawBar)
-ashita.events.register('d3d_present', 'infoexporter_tally_cb', DrawTallyWindow)
+ashita.events.register('d3d_present', 'infoexporter_expbuff_cb', function() if (info.settings.On('expboost')) then CheckDedicationBuff() end end)
+ashita.events.register('d3d_present', 'infoexporter_bar_cb', function() if (info.settings.On('bar')) then DrawBar() end end)
+ashita.events.register('d3d_present', 'infoexporter_tally_cb', function()
+    if (info.settings.On('tally')) then DrawTallyWindow() else info.tallyBtnRect, info.tallyGhostRect = nil, nil end
+end)
 -- Left clicks on the Show / Hide buttons (gil panel and main window) are handled here and
 -- blocked, so they don't also click in the game. (A blocked click never reaches ImGui either, so
 -- the button's action is done here.) With Shift held nothing is blocked, so Shift + drag still
@@ -6072,18 +6394,23 @@ ashita.events.register('mouse', 'infoexporter_mouse_cb', function(e)
     info.mouseHeld = hit
 end)
 ashita.events.register('d3d_present', 'infoexporter_aggro_cb', function() info.aggro.Present() end)
-ashita.events.register('packet_in', 'infoexporter_expboost_cb', OnExpBoostPacket)
-ashita.events.register('packet_in', 'infoexporter_packet_cb', OnCurrencyPacket)
-ashita.events.register('packet_in', 'infoexporter_conquest_cb', OnConquestPacket)
-ashita.events.register('packet_in', 'infoexporter_keyitems_cb', OnKeyItemPacket)
-ashita.events.register('packet_in', 'infoexporter_log_cb', OnLogPacket)
-ashita.events.register('packet_in', 'infoexporter_items_cb', Items.OnPacket)
-ashita.events.register('packet_in', 'infoexporter_metricspkt_cb', function(e) info.metrics.OnPacket(e) end)
-ashita.events.register('d3d_present', 'infoexporter_itemsave_cb', Items.Tick)
+ashita.events.register('packet_in', 'infoexporter_expboost_cb', function(e) if (info.settings.On('expboost')) then return OnExpBoostPacket(e) end end)
+ashita.events.register('packet_in', 'infoexporter_packet_cb', function(e) if (info.settings.On('currency')) then return OnCurrencyPacket(e) end end)
+ashita.events.register('packet_in', 'infoexporter_conquest_cb', function(e) if (info.settings.On('conquest')) then return OnConquestPacket(e) end end)
+ashita.events.register('packet_in', 'infoexporter_keyitems_cb', function(e) if (info.settings.On('keyitems')) then return OnKeyItemPacket(e) end end)
+ashita.events.register('packet_in', 'infoexporter_log_cb', function(e) if (info.settings.On('log')) then return OnLogPacket(e) end end)
+ashita.events.register('packet_in', 'infoexporter_items_cb', function(e) if (info.settings.Tab('Items')) then return Items.OnPacket(e) end end)
+ashita.events.register('packet_in', 'infoexporter_metricspkt_cb', function(e) if (info.settings.Tab('Metrics')) then info.metrics.OnPacket(e) end end)
+ashita.events.register('d3d_present', 'infoexporter_itemsave_cb', function() if (info.settings.Tab('Items')) then Items.Tick() end end)
 ashita.events.register('unload', 'infoexporter_unload_cb', Items.OnUnload)
 ashita.events.register('text_in', 'infoexporter_checkparam_cb', OnCheckparamText)
-ashita.events.register('text_in', 'infoexporter_fame_cb', OnFameText)
-ashita.events.register('text_in', 'infoexporter_gilhist_text_cb', function(e) pcall(info.gilhist.OnText, e) end)
-ashita.events.register('packet_in', 'infoexporter_gilhist_in_cb', function(e) info.gilhist.OnPacketIn(e) end)
-ashita.events.register('packet_out', 'infoexporter_gilhist_out_cb', function(e) info.gilhist.OnPacketOut(e) end)
-ashita.events.register('d3d_present', 'infoexporter_gilhist_cb', function() pcall(info.gilhist.Tick) end)
+ashita.events.register('text_in', 'infoexporter_fame_cb', function(e) if (info.settings.On('fame')) then return OnFameText(e) end end)
+ashita.events.register('text_in', 'infoexporter_exphist_text_cb', function(e) if (info.settings.Tab('Exp History')) then pcall(info.exphist.OnText, e) end end)
+ashita.events.register('d3d_present', 'infoexporter_exphist_cb', function() pcall(info.exphist.Tick) end)
+ashita.events.register('unload', 'infoexporter_exphist_unload_cb', function() if (info.exphist.X.dirty) then pcall(info.exphist.Save) end end)
+ashita.events.register('text_in', 'infoexporter_gilhist_text_cb', function(e) if (info.settings.Tab('Gil History')) then pcall(info.gilhist.OnText, e) end end)
+ashita.events.register('packet_in', 'infoexporter_gilhist_in_cb', function(e) if (info.settings.Tab('Gil History')) then info.gilhist.OnPacketIn(e) end end)
+ashita.events.register('packet_out', 'infoexporter_gilhist_out_cb', function(e) if (info.settings.Tab('Gil History')) then info.gilhist.OnPacketOut(e) end end)
+ashita.events.register('d3d_present', 'infoexporter_gilhist_cb', function()
+    if (info.settings.Tab('Gil History')) then pcall(info.gilhist.Tick) else info.gilhist.H.seenChar = nil end -- off: start fresh when turned back on
+end)

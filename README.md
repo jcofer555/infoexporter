@@ -27,8 +27,10 @@ Use the **Character** box at the top to pick which saved character to look at. T
 | Quests / Missions | Your quest and mission log by area, with a search box |
 | Items | Searches the bags of every saved character, like the Find addon (storage slips included), with job, equipment slot and item level filters |
 | Gil History | Every gil change with date, time, amount, balance and where it came from or went (see below) |
+| Exp History | Every EXP and limit point gain with date, time, chain number, the monster it came from and your job (see below) |
 | Exp Camps | EXP camps from the HorizonXI wiki (party, mana burn, undead/cure burn, BST burn and BST solo), with camp type, section and zone pickers, search, a level range box (like `30-35`), and an "only my level" filter |
 | LFP | Builds a looking-for-party message from your jobs and sends it to the channels you pick (see below) |
+| Settings | Turn tabs and background checks on or off (see below) |
 | Metrics | A full copy of the Metrics parser (see below) |
 
 The current character's data refreshes every 60 seconds while the window is open.
@@ -174,6 +176,16 @@ Each time this character's gil goes up or down, a row is saved with the date and
 
 Dropdowns filter by character (or all), direction (received or sent), source, from/to name and date (today, yesterday, last 7 or 30 days, or a month), plus a text search. Received, sent and net totals for the filtered rows show above the table, and every column header sorts. Only changes made while the addon is running are recorded, starting now. Up to 3,000 rows are kept per character.
 
+## Exp History tab
+
+Each EXP or limit point gain in chat ("You gain 120 experience points", including EXP chains) is saved with the date, time, amount, chain number, what it came from (the monster defeated just before, or a training regime) and your job and level at the time. EXP lost on death and level ups and downs are saved too. Dropdowns filter by character, type, source monster, job and date, plus a text search. Totals for the filtered rows show above the table, and every column header sorts. Only gains made while the addon is running are recorded, starting now. Up to 5,000 rows are kept per character.
+
+## Settings tab
+
+**Tabs:** untick a tab to hide it. Hiding Items, Gil History, Exp History or Metrics also stops that tab's background work (saving bag contents, recording gil or EXP, or the damage parser).
+
+**Background checks:** untick to stop one from running: the aggro tint, the gil panel, the bottom bar, EXP boost tracking, currency capture, conquest capture, key item capture, quest and mission log capture (this is also how the addon tells if your subjob is unlocked), and fame and clamming from chat. Hover a check to see what it does. Choices are saved in `window_settings.lua`.
+
 ## Saved files
 
 These files are saved in `config\addons\infoexporter\`:
@@ -184,11 +196,12 @@ These files are saved in `config\addons\infoexporter\`:
 | `items\` | Each character's bag contents, for the Items tab |
 | `conquest.lua` | Conquest region owners |
 | `key_items.txt` | Key item dump output |
-| `window_settings.lua` | Character Info window position and size, and the Show button spot |
+| `window_settings.lua` | Character Info window position and size, the Show button spot, theme, and Settings tab choices |
 | `tally_settings.lua` | Gil panel spots (full and small), and whether it's collapsed |
 | `bar_settings.lua` | Bottom bar position, size and visibility |
 | `lfp_settings.lua` | Saved LFP tab sets, per character |
 | `gil_history.lua` | Gil History tab rows, per character |
+| `exp_history.lua` | Exp History tab rows, per character |
 | `log_names.lua` (optional) | Quest and mission names |
 
 Metrics settings are stored in Ashita's per-character settings folders under `config\addons\infoexporter\`.
