@@ -4439,7 +4439,7 @@ end)()
 -- off[key]. A hidden History or Metrics tab also stops that tab's recording.
 info.settings = (function()
 local TABS = { 'Status', 'Jobs', 'Combat', 'Crafting', 'Magic', 'Rank', 'Currencies', 'Resets', 'Warps',
-    'Key Items', 'Quests', 'Missions', 'Items', 'LFP', 'Gil History', 'Exp History', 'Exp Camps', 'Metrics' }
+    'Key Items', 'Quests', 'Missions', 'Items', 'LFP', 'Gil History', 'Exp History', 'Abilities', 'Exp Camps', 'Metrics' }
 -- Tabs whose background work stops when the tab is hidden.
 local TAB_WORK = {
     ['Items'] = 'saving bag contents for the Items tab and /find',
@@ -4547,6 +4547,181 @@ end
 return { Tab = Tab, On = On, Draw = Draw }
 end)()
 -- ===== end Settings tab =====
+-- ===== Abilities tab =====
+-- Look up job abilities, spells, songs, ninjutsu, job traits, blood pacts, pet commands, wyvern
+-- abilities and weapon skills: which jobs get each one and at what level, plus details from its
+-- HorizonXI wiki page. Data in skills_data.lua next to this file (loaded on first use).
+info.abilities = (function()
+local A = { data = nil, err = nil, job = nil, cat = nil, search = { '' }, mine = { false }, sel = nil, cats = nil }
+local JOB_ORDER = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN' }
+local JOB_FULL = { WAR = 'Warrior', MNK = 'Monk', WHM = 'White Mage', BLM = 'Black Mage', RDM = 'Red Mage', THF = 'Thief',
+    PLD = 'Paladin', DRK = 'Dark Knight', BST = 'Beastmaster', BRD = 'Bard', RNG = 'Ranger', SAM = 'Samurai', NIN = 'Ninja',
+    DRG = 'Dragoon', SMN = 'Summoner' }
+
+local function Load()
+    local paths = {}
+    if (addon ~= nil and type(addon.path) == 'string') then paths[#paths + 1] = addon.path .. 'skills_data.lua' end
+    paths[#paths + 1] = AshitaCore:GetInstallPath() .. 'addons\\infoexporter\\skills_data.lua'
+    for _, p in ipairs(paths) do
+        local chunk = loadfile(p)
+        if (chunk ~= nil) then
+            local ok, t = pcall(chunk)
+            if (ok and type(t) == 'table') then
+                A.data = t
+                local set = {}
+                for _, e in ipairs(t) do set[e.c] = true end
+                A.cats = SortedKeys(set)
+                return
+            end
+        end
+    end
+    A.data, A.cats = {}, {}
+    A.err = 'skills_data.lua was not found (it should be next to infoexporter.lua).'
+end
+
+-- This character's level in a job (live from the game, else from the last save).
+local function MyLevel(abbr)
+    local id
+    for i, n in pairs(JobNames) do if (n == abbr) then id = i end end
+    if (id == nil) then return 0 end
+    local ok, lv = pcall(function() return AshitaCore:GetMemoryManager():GetPlayer():GetJobLevel(id) end)
+    if (ok and tonumber(lv) and lv > 0) then return lv end
+    local nm = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    local d = nm and infoData[nm]
+    return (d and d.jobs and d.jobs[id]) or 0
+end
+
+local function JobsText(e)
+    local t = {}
+    for _, j in ipairs(JOB_ORDER) do
+        local lv = e.j[j]
+        if (lv ~= nil) then t[#t + 1] = (lv > 0) and (j .. ' ' .. lv) or j end
+    end
+    return table.concat(t, ', ')
+end
+
+local function DrawDetails()
+    local e = A.sel
+    if (e == nil) then
+        imgui.TextDisabled('Click a row to see its details here.')
+        return
+    end
+    imgui.TextColored({ 1.0, 0.85, 0.4, 1.0 }, e.n)
+    imgui.SameLine(); imgui.TextDisabled('(' .. e.c .. ')')
+    imgui.PushTextWrapPos(0)
+    imgui.Text((e.r and 'Jobs: ' or 'Jobs and levels: ') .. JobsText(e))
+    if (e.r) then imgui.Text('Needs: ' .. e.r) end
+    for _, kv in ipairs(e.d or {}) do
+        imgui.TextDisabled(kv[1] .. ':'); imgui.SameLine(); imgui.Text(kv[2])
+    end
+    imgui.PopTextWrapPos()
+end
+
+local function Draw()
+    if (A.data == nil) then Load() end
+    if (A.err) then imgui.Text(A.err); return end
+    local LX = 110
+
+    imgui.Text('Job:'); imgui.SameLine(LX)
+    imgui.SetNextItemWidth(220)
+    if (imgui.BeginCombo('##abjob', A.job and (A.job .. ' - ' .. JOB_FULL[A.job]) or 'All jobs')) then
+        if (imgui.Selectable('All jobs##aball', A.job == nil)) then A.job = nil end
+        for _, j in ipairs(JOB_ORDER) do
+            if (imgui.Selectable(j .. ' - ' .. JOB_FULL[j] .. '##abj' .. j, A.job == j)) then A.job = j end
+        end
+        imgui.EndCombo()
+    end
+    imgui.SameLine()
+    local mainId = AshitaCore:GetMemoryManager():GetPlayer():GetMainJob()
+    if (JobNames[mainId] and JOB_FULL[JobNames[mainId]] and imgui.SmallButton('My job##abmine')) then A.job = JobNames[mainId] end
+
+    imgui.Text('Type:'); imgui.SameLine(LX)
+    imgui.SetNextItemWidth(220)
+    if (imgui.BeginCombo('##abcat', A.cat or 'All types')) then
+        if (imgui.Selectable('All types##aballc', A.cat == nil)) then A.cat = nil end
+        for i, c in ipairs(A.cats) do
+            if (imgui.Selectable(c .. '##abc' .. i, A.cat == c)) then A.cat = c end
+        end
+        imgui.EndCombo()
+    end
+
+    imgui.Text('Name:'); imgui.SameLine(LX)
+    imgui.SetNextItemWidth(220)
+    imgui.InputText('##absearch', A.search, 64)
+    imgui.SameLine(); imgui.TextDisabled('part of a name, like "cure" or "blade"')
+
+    imgui.Text('My level:'); imgui.SameLine(LX)
+    imgui.Checkbox('Only what I have now##abmy', A.mine)
+    if (imgui.IsItemHovered()) then imgui.SetTooltip('Hides anything above your current level in each job (weapon skills are not level based, so they stay)') end
+
+    if (imgui.Button('Clear filters##ab')) then A.job, A.cat, A.search[1], A.mine[1] = nil, nil, '', false end
+    imgui.Separator()
+
+    -- One row per job that gets it (Cure: WHM 1, RDM 3, PLD 5 are three rows).
+    local q = A.search[1]:lower()
+    local rows = {}
+    local myLv = {}
+    for _, e in ipairs(A.data) do
+        if ((A.cat == nil or e.c == A.cat) and (q == '' or e.n:lower():find(q, 1, true))) then
+            for j, lv in pairs(e.j) do
+                if (A.job == nil or A.job == j) then
+                    local ok = true
+                    if (A.mine[1] and lv > 0) then
+                        if (myLv[j] == nil) then myLv[j] = MyLevel(j) end
+                        ok = lv <= myLv[j]
+                    end
+                    if (ok) then rows[#rows + 1] = { e = e, j = j, lv = lv } end
+                end
+            end
+        end
+    end
+    local jobIdx = {}
+    for i, j in ipairs(JOB_ORDER) do jobIdx[j] = i end
+    table.sort(rows, function(a, b)
+        if (a.j ~= b.j) then return (jobIdx[a.j] or 99) < (jobIdx[b.j] or 99) end
+        if (a.lv ~= b.lv) then return a.lv < b.lv end
+        return a.e.n < b.e.n
+    end)
+    imgui.Text(string.format('%d shown', #rows))
+
+    local cols = { 'Name', 'Job', 'Level', 'Type', 'Needs' }
+    local flags = bit.bor(ImGuiTableFlags_ScrollY, ImGuiTableFlags_RowBg, ImGuiTableFlags_Borders, ImGuiTableFlags_Resizable)
+    if (imgui.BeginTable('##abilities', #cols, flags, { 0, -190 })) then
+        imgui.TableSetupScrollFreeze(0, 1)
+        imgui.TableSetupColumn('Name')
+        imgui.TableSetupColumn('Job', ImGuiTableColumnFlags_WidthFixed, 45)
+        imgui.TableSetupColumn('Level', ImGuiTableColumnFlags_WidthFixed, 45)
+        imgui.TableSetupColumn('Type')
+        imgui.TableSetupColumn('Needs')
+        local st = info.SortHeader('abilities', cols)
+        info.SortRows(rows, st, {
+            function(r) return r.e.n end,
+            function(r) return jobIdx[r.j] end,
+            function(r) return r.lv end,
+            function(r) return r.e.c end,
+            function(r) return r.e.r end,
+        })
+        for i, r in ipairs(rows) do
+            imgui.TableNextRow()
+            imgui.TableSetColumnIndex(0)
+            if (imgui.Selectable(r.e.n .. '##abr' .. i, A.sel == r.e, ImGuiSelectableFlags_SpanAllColumns or 2)) then A.sel = r.e end
+            imgui.TableSetColumnIndex(1); imgui.Text(r.j)
+            imgui.TableSetColumnIndex(2); imgui.Text(r.lv > 0 and tostring(r.lv) or '-')
+            imgui.TableSetColumnIndex(3); imgui.Text(r.e.c)
+            imgui.TableSetColumnIndex(4); imgui.Text(r.e.r or '')
+        end
+        imgui.EndTable()
+    end
+    if (imgui.BeginChild('##abdetails', { 0, -22 }, true)) then
+        DrawDetails()
+    end
+    imgui.EndChild()
+    imgui.TextDisabled('Data from the HorizonXI wiki (CC BY-SA 4.0).')
+end
+
+return { Draw = Draw }
+end)()
+-- ===== end Abilities tab =====
 -- ===== end Exp Camps tab =====
 
 -- ===== Aggro warning tint =====
@@ -5148,6 +5323,10 @@ local function DrawInfoWindow()
                 end
                 if (info.settings.Tab('Exp History') and imgui.BeginTabItem('Exp History')) then
                     info.exphist.Draw()
+                    imgui.EndTabItem()
+                end
+                if (info.settings.Tab('Abilities') and imgui.BeginTabItem('Abilities')) then
+                    info.abilities.Draw()
                     imgui.EndTabItem()
                 end
                 if (info.settings.Tab('Exp Camps') and imgui.BeginTabItem('Exp Camps')) then

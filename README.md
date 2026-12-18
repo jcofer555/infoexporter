@@ -28,6 +28,7 @@ Use the **Character** box at the top to pick which saved character to look at. T
 | Items | Searches the bags of every saved character, like the Find addon (storage slips included), with job, equipment slot and item level filters |
 | Gil History | Every gil change with date, time, amount, balance and where it came from or went (see below) |
 | Exp History | Every EXP and limit point gain with date, time, chain number, the monster it came from and your job (see below) |
+| Abilities | Look up job abilities, spells, songs, ninjutsu, traits, blood pacts, pet commands and weapon skills: which jobs get them, at what level, and details (see below) |
 | Exp Camps | EXP camps from the HorizonXI wiki (party, mana burn, undead/cure burn, BST burn and BST solo), with camp type, section and zone pickers, search, a level range box (like `30-35`), and an "only my level" filter |
 | LFP | Builds a looking-for-party message from your jobs and sends it to the channels you pick (see below) |
 | Settings | Turn tabs and background checks on or off (see below) |
@@ -179,6 +180,10 @@ Dropdowns filter by character (or all), direction (received or sent), source, fr
 ## Exp History tab
 
 Each EXP or limit point gain in chat ("You gain 120 experience points", including EXP chains) is saved with the date, time, amount, chain number, what it came from (the monster defeated just before, or a training regime) and your job and level at the time. EXP lost on death and level ups and downs are saved too. Dropdowns filter by character, type, source monster, job and date, plus a text search. Totals for the filtered rows show above the table, and every column header sorts. Only gains made while the addon is running are recorded, starting now. Up to 5,000 rows are kept per character.
+
+## Abilities tab
+
+Search for any job ability, spell, song, ninjutsu, job trait, blood pact, pet command, wyvern ability or weapon skill by name. Use the **Job** dropdown to list everything one job gets (the **My job** button picks your current main job), and the **Type** dropdown to narrow to one kind (for example SMN + Blood Pact: Rage). **Only what I have now** hides anything above your current level in that job. Each row shows the job and the level it unlocks at. Weapon skills show the skill level they need instead. Click a row to see its details below the list: every job that gets it and at what level, plus the description, MP, cast and recast times, element, skillchain and Horizon changes, where the wiki has them. The data comes from the HorizonXI wiki (CC BY-SA 4.0) and is bundled in `skills_data.lua`.
 
 ## Settings tab
 
