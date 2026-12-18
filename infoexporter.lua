@@ -3305,24 +3305,31 @@ local function Levels()
     return out, player:GetMainJob()
 end
 
--- Levels and main job for the message: the logged-in character's live ones, or another saved
--- character's (from its last /info save) when one is picked in "Jobs from".
-local function SourceLevels()
-    local src = S.source
-    local d = (src ~= nil) and infoData[src] or nil
-    if (d == nil or type(d.jobs) ~= 'table') then
-        S.source = nil
-        return Levels()
-    end
+-- Other saved characters whose jobs can go in the message too: S.altOn[name] = true when that
+-- character is included, S.alts[name][jobId] = true for its ticked jobs. Their levels come from
+-- their last /info save.
+local function AltList()
+    S.alts, S.altOn = S.alts or {}, S.altOn or {}
     local out = {}
-    for id in pairs(JobNames) do out[id] = tonumber(d.jobs[id]) or 0 end
-    return out, (d.status and d.status.mainjob) or 0
+    for _, n in ipairs(SortedKeys(S.altOn)) do
+        local d = infoData[n]
+        if (d ~= nil and type(d.jobs) == 'table' and n ~= CharName()) then out[#out + 1] = n end
+    end
+    return out
 end
 
 local function BuildMessage(levels, mainId)
     local parts = {}
     for _, id in ipairs(SortedKeys(JobNames)) do
         if (S.jobs[id] and (levels[id] or 0) > 0) then parts[#parts + 1] = JobNames[id] .. tostring(levels[id]) end
+    end
+    -- Then each included character's ticked jobs.
+    for _, n in ipairs(AltList()) do
+        local picks, jl = S.alts[n] or {}, infoData[n].jobs
+        for _, id in ipairs(SortedKeys(JobNames)) do
+            local lv = tonumber(jl[id]) or 0
+            if (picks[id] and lv > 0) then parts[#parts + 1] = JobNames[id] .. tostring(lv) end
+        end
     end
     local sep = SEPARATORS[tonumber(S.all.__separator) or 1] or SEPARATORS[1]
     local jobs
@@ -3387,13 +3394,24 @@ local function ApplySet(set)
     for _, k in ipairs(set.channels or {}) do S.channels[k] = true end
     S.message[1] = set.message or TEMPLATES[1]
     S.tellTarget[1] = set.tellTarget or ''
-    S.source = set.source -- whose jobs the set uses (nil = the logged-in character)
+    -- Other characters' jobs in the set.
+    S.alts, S.altOn = {}, {}
+    for n, ids in pairs(set.alts or {}) do
+        S.altOn[n] = true
+        S.alts[n] = {}
+        for _, id in ipairs(ids) do S.alts[n][id] = true end
+    end
     S.template = 0
     for i, t in ipairs((Templates())) do if (t == S.message[1]) then S.template = i end end
 end
 
 local function MakeSet()
-    local set = { jobs = {}, channels = {}, message = S.message[1], tellTarget = S.tellTarget[1], source = S.source }
+    local set = { jobs = {}, channels = {}, message = S.message[1], tellTarget = S.tellTarget[1], alts = {} }
+    for _, n in ipairs(AltList()) do
+        local ids = {}
+        for _, id in ipairs(SortedKeys(S.alts[n] or {})) do ids[#ids + 1] = id end
+        set.alts[n] = ids
+    end
     for _, id in ipairs(SortedKeys(JobNames)) do if (S.jobs[id]) then set.jobs[#set.jobs + 1] = id end end
     for _, c in ipairs(CHANNELS) do if (S.channels[c[3]]) then set.channels[#set.channels + 1] = c[3] end end
     return set
@@ -3403,36 +3421,48 @@ local function Draw()
     if (not S.loaded) then Load() end
     local name = CharName()
     if (name == nil) then imgui.Text('Log in to use this tab.'); return end
-    local levels, mainId = SourceLevels()
+    local levels, mainId = Levels()
 
-    -- Whose jobs and levels go in the message: this character or another saved one.
-    imgui.SetNextItemWidth(200)
-    if (imgui.BeginCombo('Jobs from##lfpsrc', S.source or (name .. ' (logged in)'))) then
-        if (imgui.Selectable(name .. ' (logged in)##lfpsrcme', S.source == nil)) then S.source = nil end
-        for _, n in ipairs(SortedKeys(infoData)) do
-            if (n ~= name and type(infoData[n].jobs) == 'table') then
-                if (imgui.Selectable(n .. '##lfpsrc' .. n, S.source == n)) then S.source = n end
+    local function JobGrid(lvOf, picks, tag)
+        local col = 0
+        for _, id in ipairs(SortedKeys(JobNames)) do
+            local lv = lvOf(id)
+            if (lv > 0) then
+                if (col > 0) then imgui.SameLine(col * 110) end
+                local v = { picks[id] == true }
+                if (imgui.Checkbox(string.format('%s %d##lfpjob%s%d', JobNames[id], lv, tag, id), v)) then picks[id] = v[1] or nil end
+                col = (col + 1) % 5
             end
         end
-        imgui.EndCombo()
     end
-    if (imgui.IsItemHovered()) then imgui.SetTooltip('Use another saved character\'s jobs and levels (from its last /info save). Messages still go out from the character you are logged in as.') end
-    if (S.source ~= nil) then
-        imgui.SameLine()
-        imgui.TextDisabled('levels as of ' .. os.date('%Y-%m-%d', infoData[S.source].updated or 0))
-    end
-    levels, mainId = SourceLevels()
 
-    imgui.Text('Jobs (' .. (S.source or name) .. ')')
+    imgui.Text('Jobs (' .. name .. ')')
     imgui.Separator()
-    local col = 0
-    for _, id in ipairs(SortedKeys(JobNames)) do
-        local lv = levels[id] or 0
-        if (lv > 0) then
-            if (col > 0) then imgui.SameLine(col * 110) end
-            local v = { S.jobs[id] == true }
-            if (imgui.Checkbox(string.format('%s %d##lfpjob%d', JobNames[id], lv, id), v)) then S.jobs[id] = v[1] or nil end
-            col = (col + 1) % 5
+    JobGrid(function(id) return levels[id] or 0 end, S.jobs, 'me')
+
+    -- Other saved characters: tick one to add its jobs (levels from its last /info save).
+    S.alts, S.altOn = S.alts or {}, S.altOn or {}
+    local others = {}
+    for _, n in ipairs(SortedKeys(infoData)) do
+        if (n ~= name and type(infoData[n].jobs) == 'table') then others[#others + 1] = n end
+    end
+    if (#others > 0) then
+        imgui.Spacing()
+        imgui.Text('Also include jobs from')
+        imgui.SameLine()
+        for i, n in ipairs(others) do
+            if (i > 1) then imgui.SameLine() end
+            local v = { S.altOn[n] == true }
+            if (imgui.Checkbox(n .. '##lfpalt' .. n, v)) then S.altOn[n] = v[1] or nil end
+        end
+        for _, n in ipairs(AltList()) do
+            S.alts[n] = S.alts[n] or {}
+            imgui.Text('Jobs (' .. n .. ')')
+            imgui.SameLine()
+            imgui.TextDisabled('levels as of ' .. os.date('%Y-%m-%d', infoData[n].updated or 0))
+            imgui.Separator()
+            local jl = infoData[n].jobs
+            JobGrid(function(id) return tonumber(jl[id]) or 0 end, S.alts[n], n)
         end
     end
 
@@ -3545,8 +3575,7 @@ local function Draw()
         -- Send: loads the set and sends its message once (one click = one send, like the main Send button).
         if (imgui.Button('Send##lfpsend' .. sn)) then
             ApplySet(sets[sn]); S.setName[1] = sn
-            local lv, mj = SourceLevels()
-            Send((BuildMessage(lv, mj)))
+            Send((BuildMessage(levels, mainId)))
         end
         imgui.SameLine()
         if (imgui.Button('Load##lfpload' .. sn)) then ApplySet(sets[sn]); S.setName[1] = sn; S.status = 'Loaded set "' .. sn .. '".' end
