@@ -927,6 +927,25 @@ function info.DrawSkillsJob(d)
     end
 end
 
+-- BeginChild that works on every imgui build Ashita ships: newer builds take child flags (a
+-- number) as the third argument, older ones a border boolean; a wrong type throws. The first form
+-- that works is remembered. Borders are dropped only if neither form is accepted.
+function info.BeginChild(id, size, border)
+    if (border and info.childArg ~= false) then
+        local arg = info.childArg
+        if (arg == nil) then
+            for _, try in ipairs({ ImGuiChildFlags_Borders or ImGuiChildFlags_Border or 1, true }) do
+                local ok, r = pcall(imgui.BeginChild, id, size, try)
+                if (ok) then info.childArg = try; return r end
+            end
+            info.childArg = false
+        else
+            return imgui.BeginChild(id, size, arg)
+        end
+    end
+    return imgui.BeginChild(id, size)
+end
+
 -- ===== Sortable table headers =====
 -- A header row whose labels can be clicked: the first click sorts that column ascending, the
 -- next descending, and so on. Drawn by hand (Selectables in a header row) so it works on any
@@ -3209,7 +3228,7 @@ info.autotrans = (function()
             return
         end
         local shown = 0
-        if (imgui.BeginChild('lfpatlist', { 0, 120 }, true)) then
+        if (info.BeginChild('lfpatlist', { 0, 120 }, true)) then
             for _, e in ipairs(T.list) do
                 if ((T.cat == 0 or e[3] == T.cat) and (q == '' or e[2]:lower():find(q, 1, true))) then
                     shown = shown + 1
@@ -4712,7 +4731,7 @@ local function Draw()
         end
         imgui.EndTable()
     end
-    if (imgui.BeginChild('##abdetails', { 0, -22 }, true)) then
+    if (info.BeginChild('##abdetails', { 0, -22 }, true)) then
         DrawDetails()
     end
     imgui.EndChild()
