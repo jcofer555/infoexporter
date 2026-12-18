@@ -4487,7 +4487,7 @@ local CHECKS = {
     { 'keyitems', 'Key item capture', 'Saves your key items from the server' },
     { 'log', 'Quest and mission log capture', 'Saves your quest and mission log from the server (also used to tell if subjob is unlocked)' },
     { 'fame', 'Fame and clamming from chat', 'Reads fame and clamming skill-up lines in chat' },
-    { 'padhide', 'Controller: B three times hides the window', 'On an Xbox controller, press B three times quickly to hide the Character Info window (the presses still reach the game)' },
+    { 'padhide', 'Controller: B x3 hides, X x3 shows the window', 'On an Xbox controller, press B three times quickly to hide the Character Info window, or X three times quickly to show it (the presses still reach the game)' },
 }
 
 local function WS() return info.windowSettings or {} end
@@ -4521,6 +4521,18 @@ local function DrawGeneral()
     end
     if (imgui.IsItemHovered()) then
         imgui.SetTooltip('Keeps the Character Info window, its Show / Hide button and the walkthrough and key item windows\nin front of other addon windows (XIUI and others) and the game menus.\nOther windows still come forward while you click or drag them.')
+    end
+    if (top[1]) then
+        imgui.Indent(20)
+        local hide = { WS().hideOverlays ~= false }
+        if (imgui.Checkbox('Hide XIUI and other overlays while the window is open##sethideov', hide)) then
+            info.windowSettings.hideOverlays = (not hide[1]) and false or nil
+            info.SaveWindowSettings()
+        end
+        if (imgui.IsItemHovered()) then
+            imgui.SetTooltip('XIUI draws on a layer that is always above every window, so it can only be kept\nout of the way by hiding it. They come back as soon as you hide this window.')
+        end
+        imgui.Unindent(20)
     end
     imgui.Separator()
     imgui.Text('Tabs')
@@ -6664,23 +6676,51 @@ ashita.events.register('text_in', 'infoexporter_gilhist_text_cb', function(e) if
 ashita.events.register('packet_in', 'infoexporter_gilhist_in_cb', function(e) if (info.settings.Tab('Gil History')) then info.gilhist.OnPacketIn(e) end end)
 ashita.events.register('packet_out', 'infoexporter_gilhist_out_cb', function(e) if (info.settings.Tab('Gil History')) then info.gilhist.OnPacketOut(e) end end)
 -- Xbox controller: pressing B three times quickly (within 0.8 seconds) hides the Character Info
--- window and its popups, like the Hide button. B id 13 as Ashita v4 reports it (same as
--- tCrossBar's Xbox layout). The presses still reach the game. Can be turned off in Settings.
-info.padB = { down = false, presses = {} }
+-- window and its popups, like the Hide button; pressing X three times quickly shows it again.
+-- Button ids as Ashita v4 reports them (B = 13, X = 14, same as tCrossBar's Xbox layout). The
+-- presses still reach the game. Can be turned off in Settings.
+info.pad = { [13] = { down = false, presses = {} }, [14] = { down = false, presses = {} } }
 ashita.events.register('xinput_button', 'infoexporter_padb_cb', function(e)
-    if (e.button ~= 13 or not info.settings.On('padhide')) then return end
+    local b = info.pad[e.button]
+    if (b == nil or not info.settings.On('padhide')) then return end
     local down = (e.state == 1)
-    if (down and not info.padB.down) then
+    if (down and not b.down) then
         local now, keep = os.clock(), {}
-        for _, t in ipairs(info.padB.presses) do if (now - t <= 0.8) then keep[#keep + 1] = t end end
+        for _, t in ipairs(b.presses) do if (now - t <= 0.8) then keep[#keep + 1] = t end end
         keep[#keep + 1] = now
         if (#keep >= 3) then
             keep = {}
-            info.windowHidden = true
+            info.windowHidden = (e.button == 13)
         end
-        info.padB.presses = keep
+        b.presses = keep
     end
-    info.padB.down = down
+    b.down = down
+end)
+
+-- XIUI and similar addons draw on imgui's foreground layer, which is always drawn above every
+-- window, so no window can be put in front of them. With Always on top and "Hide other overlays"
+-- on, Ashita's on-screen objects are hidden while the Character Info window is showing (XIUI hides
+-- itself when they are, the same way the autohide addon works) and shown again when it hides.
+-- Only undoes what this addon did.
+function info.SetOverlaysHidden(hide)
+    if (info.overlaysHidden == hide) then return end
+    local fm = AshitaCore:GetFontManager()
+    local pm = AshitaCore:GetPrimitiveManager()
+    local ok = pcall(function()
+        if (fm.SetVisible ~= nil) then fm:SetVisible(not hide) else fm:SetHideObjects(hide) end
+    end)
+    pcall(function()
+        if (pm.SetVisible ~= nil) then pm:SetVisible(not hide) else pm:SetHideObjects(hide) end
+    end)
+    if (ok) then info.overlaysHidden = hide end
+end
+ashita.events.register('d3d_present', 'infoexporter_overlays_cb', function()
+    local ws = info.windowSettings or {}
+    local want = (ws.onTop == true and ws.hideOverlays ~= false and not info.windowHidden) or false
+    if (want or info.overlaysHidden) then pcall(info.SetOverlaysHidden, want) end
+end)
+ashita.events.register('unload', 'infoexporter_overlays_unload_cb', function()
+    if (info.overlaysHidden) then pcall(info.SetOverlaysHidden, false) end
 end)
 ashita.events.register('d3d_present', 'infoexporter_gilhist_cb', function()
     if (info.settings.Tab('Gil History')) then pcall(info.gilhist.Tick) else info.gilhist.H.seenChar = nil end -- off: start fresh when turned back on
