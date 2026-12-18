@@ -4504,6 +4504,7 @@ local CHECKS = {
     { 'keyitems', 'Key item capture', 'Saves your key items from the server' },
     { 'log', 'Quest and mission log capture', 'Saves your quest and mission log from the server (also used to tell if subjob is unlocked)' },
     { 'fame', 'Fame and clamming from chat', 'Reads fame and clamming skill-up lines in chat' },
+    { 'eschide', 'Keyboard: Esc x3 hides the window', 'Press Esc three times quickly to hide the Character Info window (Esc still reaches the game)' },
     { 'padhide', 'Controller: B x3 hides, X x3 shows the window', 'On an Xbox controller, press B three times quickly to hide the Character Info window, or X three times quickly to show it (the presses still reach the game)' },
 }
 
@@ -6714,6 +6715,26 @@ ashita.events.register('xinput_button', 'infoexporter_padb_cb', function(e)
         b.presses = keep
     end
     b.down = down
+end)
+
+-- Keyboard: pressing Esc three times quickly (within 0.8 seconds) hides the Character Info window,
+-- like triple B on a controller. Held-key repeats don't count, and Esc still reaches the game.
+info.escPresses = {}
+ashita.events.register('key', 'infoexporter_esc_cb', function(e)
+    if (e.wparam ~= 0x1B or not info.settings.On('eschide')) then return end
+    local lp = tonumber(e.lparam) or 0
+    if (lp < 0) then lp = lp + 4294967296 end
+    local up = lp >= 2147483648                     -- bit 31: key is being released
+    local wasDown = (lp % 2147483648) >= 1073741824 -- bit 30: key was already down (auto-repeat)
+    if (up or wasDown) then return end
+    local now, keep = os.clock(), {}
+    for _, t in ipairs(info.escPresses) do if (now - t <= 0.8) then keep[#keep + 1] = t end end
+    keep[#keep + 1] = now
+    if (#keep >= 3) then
+        keep = {}
+        info.windowHidden = true
+    end
+    info.escPresses = keep
 end)
 
 -- XIUI and similar addons draw on imgui's foreground layer, which is always drawn above every
