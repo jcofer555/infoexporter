@@ -3828,6 +3828,385 @@ end
 
 return { Draw = Draw }
 end)()
+-- ===== Gil History tab =====
+-- Every change to this character's gil is saved as a row: date and time, how much came in or went
+-- out, the new balance, and where it came from or went to. The source is worked out from what
+-- happened just before the change: a finished trade (with the other player's name), an NPC shop,
+-- the Auction House, a bazaar (buyer or seller name), the delivery box, an NPC event, or a gil
+-- drop in chat. Saved per character in gil_history.lua. Only changes seen while the addon runs.
+info.gilhist = (function()
+local FILE = infoDir .. '\\gil_history.lua'
+local MAX_ROWS = 3000       -- per character; the oldest rows drop off past this
+local CONTEXT_SECS = 20     -- how long a trade / shop / AH action can explain a gil change
+local H = {
+    all = nil,              -- { [char] = { last = balance, rows = { {t, d, b, src, who}, ... } } }
+    seen = nil,             -- last committed balance this session
+    seenChar = nil,
+    pending = nil, pendingAt = 0,
+    nextCheck = 0,
+    zoning = false, zoneInAt = 0,
+    ctx = {},               -- [kind] = { at = clock, src = 'Trade', who = 'Name' }
+    lastKill = nil,         -- { at, name } from "X defeats the Y."
+    -- filters
+    fChar = nil, fDir = 0, fSrc = nil, fWho = nil, fDate = 0, fMonth = nil,
+    search = { '' },
+}
+local DIRS = { 'All', 'Received', 'Sent' }
+local DATES = { 'All dates', 'Today', 'Yesterday', 'Last 7 days', 'Last 30 days' }
+
+local function Load()
+    local saved = ReadInfo(FILE)
+    H.all = (type(saved) == 'table') and saved or {}
+end
+
+local function Save()
+    ashita.fs.create_dir(infoDir)
+    local f = io.open(FILE, 'w')
+    if (not f) then return end
+    f:write('return ' .. Serialize(H.all))
+    f:close()
+end
+
+local function CharName()
+    local nm = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (nm == nil or nm == '') then return nil end
+    return nm
+end
+
+local function EntityName(idx)
+    if (idx == nil or idx <= 0) then return nil end
+    local ok, nm = pcall(function() return AshitaCore:GetMemoryManager():GetEntity():GetName(idx) end)
+    if (ok and type(nm) == 'string' and nm ~= '') then return nm end
+    return nil
+end
+
+local function TargetName()
+    local ok, idx = pcall(function() return AshitaCore:GetMemoryManager():GetTarget():GetTargetIndex(0) end)
+    if (ok) then return EntityName(idx) end
+    return nil
+end
+
+local function PacketName(data, offset)
+    local s = data:sub(offset + 1, offset + 16):gsub('%z.*$', '')
+    if (s == '') then return nil end
+    return s
+end
+
+local function SetCtx(kind, src, who)
+    H.ctx[kind] = { at = os.clock(), src = src, who = who }
+end
+
+-- What explains a gil change right now: the most recent action within CONTEXT_SECS. A gil drop or
+-- reward line in chat, then an NPC event, only count when nothing more specific happened.
+local function Explain()
+    local now = os.clock()
+    local best
+    for kind, c in pairs(H.ctx) do
+        if (now - c.at <= CONTEXT_SECS) then
+            local weight = (kind == 'event') and 1 or ((kind == 'chat') and 2 or 3)
+            if (best == nil or weight > best.w or (weight == best.w and c.at > best.c.at)) then
+                best = { w = weight, c = c }
+            end
+        end
+    end
+    if (best == nil) then return 'Other', nil end
+    return best.c.src, best.c.who
+end
+
+local function Record(char, old, new)
+    local src, who = Explain()
+    local e = H.all[char]
+    e.rows = e.rows or {}
+    e.rows[#e.rows + 1] = { t = os.time(), d = new - old, b = new, src = src, who = who }
+    while (#e.rows > MAX_ROWS) do table.remove(e.rows, 1) end
+    -- A trade or purchase only explains one change.
+    for kind, c in pairs(H.ctx) do
+        if (kind ~= 'event') then H.ctx[kind] = nil end
+    end
+end
+
+-- Called every frame: reads gil twice a second and commits a change once it has held steady
+-- for a moment (a 0 must hold 5 seconds, since bags read empty for a moment while zoning).
+local function Tick()
+    local now = os.clock()
+    if (now < H.nextCheck) then return end
+    H.nextCheck = now + 0.5
+    if (H.zoning or now - H.zoneInAt < 3) then return end
+    local char = CharName()
+    if (char == nil) then return end
+    local ok, gil = pcall(GetGil)
+    if (not ok or type(gil) ~= 'number') then return end
+    if (H.all == nil) then Load() end
+    local e = H.all[char]
+    if (e == nil) then e = { rows = {} }; H.all[char] = e end
+
+    if (H.seenChar ~= char) then
+        -- Logged in or switched characters: start from the current balance.
+        H.seenChar, H.seen, H.pending = char, gil, nil
+        if (e.last ~= gil) then e.last = gil; Save() end
+        return
+    end
+    if (gil == H.seen) then H.pending = nil; return end
+    if (H.pending ~= gil) then H.pending, H.pendingAt = gil, now; return end
+    local hold = (gil == 0) and 5 or 1
+    if (now - H.pendingAt < hold) then return end
+    Record(char, H.seen, gil)
+    H.seen, H.pending = gil, nil
+    e.last = gil
+    Save()
+end
+
+local function OnPacketIn(e)
+    local id = e.id
+    if (id == 0x00B) then H.zoning = true; return end
+    if (id == 0x00A) then H.zoning = false; H.zoneInAt = os.clock(); return end
+    local ok = pcall(function()
+        if (id == 0x021) then
+            -- Someone asked to trade with you.
+            H.tradeWith = EntityName(struct.unpack('H', e.data, 0x08 + 1))
+        elseif (id == 0x022) then
+            local kind = struct.unpack('I', e.data, 0x08 + 1)
+            local who = EntityName(struct.unpack('H', e.data, 0x0C + 1)) or H.tradeWith
+            if (who) then H.tradeWith = who end
+            if (kind == 9) then SetCtx('trade', 'Trade', H.tradeWith) end
+        elseif (id == 0x106) then
+            -- Your purchase from someone's bazaar went through.
+            if (struct.unpack('I', e.data, 0x04 + 1) == 0) then
+                SetCtx('bazaar', 'Bazaar', PacketName(e.data, 0x08) or H.bazaarOf)
+            end
+        elseif (id == 0x109) then
+            -- Someone bought from your bazaar.
+            SetCtx('bazaar', 'Bazaar', PacketName(e.data, 0x10))
+        elseif (id == 0x04C) then
+            SetCtx('ah', 'Auction House', nil)
+        elseif (id == 0x04B) then
+            SetCtx('dbox', 'Delivery box', nil)
+        elseif (id == 0x032 or id == 0x033 or id == 0x034) then
+            SetCtx('event', 'NPC', TargetName())
+        end
+    end)
+    return ok
+end
+
+local function OnPacketOut(e)
+    local id = e.id
+    pcall(function()
+        if (id == 0x032) then
+            H.tradeWith = EntityName(struct.unpack('H', e.data, 0x08 + 1))
+        elseif (id == 0x036) then
+            SetCtx('npctrade', 'NPC trade', EntityName(struct.unpack('H', e.data, 0x3A + 1)) or TargetName())
+        elseif (id == 0x083 or id == 0x085) then
+            SetCtx('shop', 'NPC shop', TargetName())
+        elseif (id == 0x04E) then
+            SetCtx('ah', 'Auction House', nil)
+        elseif (id == 0x04D) then
+            SetCtx('dbox', 'Delivery box', nil)
+        elseif (id == 0x105) then
+            H.bazaarOf = EntityName(struct.unpack('H', e.data, 0x08 + 1))
+        elseif (id == 0x106) then
+            SetCtx('bazaar', 'Bazaar', H.bazaarOf)
+        end
+    end)
+end
+
+-- Gil drops and rewards in chat: "You obtain 120 gil." / "Name obtains 40 gil."
+local function OnText(e)
+    if (ChatModes[(e.mode or 0) % 256]) then return end -- players talking
+    local line = CleanLine(tostring(e.message or ''))
+    if (line == '') then return end
+    local low = line:lower()
+    local mob = line:match(' defeats the (.-)%.') or line:match(' defeat the (.-)%.')
+    if (mob ~= nil) then H.lastKill = { at = os.clock(), name = mob }; return end
+    if (low:find('obtains? [%d,]+ gil')) then
+        local ev = H.ctx.event
+        if (ev and os.clock() - ev.at <= CONTEXT_SECS) then
+            SetCtx('chat', 'Quest / NPC reward', ev.who)
+        elseif (H.lastKill and os.clock() - H.lastKill.at <= 120) then
+            SetCtx('chat', 'Monster drop', H.lastKill.name)
+        else
+            SetCtx('chat', 'Found / reward', nil)
+        end
+    end
+end
+
+-- ---------- Drawing ----------
+local function DayStart(t)
+    local d = os.date('*t', t)
+    d.hour, d.min, d.sec = 0, 0, 0
+    return os.time(d)
+end
+
+local function DateOk(t)
+    if (H.fMonth) then return os.date('%Y-%m', t) == H.fMonth end
+    if (H.fDate == 0) then return true end
+    local today = DayStart(os.time())
+    if (H.fDate == 1) then return t >= today end
+    if (H.fDate == 2) then return t >= today - 86400 and t < today end
+    if (H.fDate == 3) then return t >= today - 6 * 86400 end
+    if (H.fDate == 4) then return t >= today - 29 * 86400 end
+    return true
+end
+
+-- All rows, newest first, with their character name attached.
+local function AllRows()
+    local out = {}
+    for char, e in pairs(H.all) do
+        if (type(e) == 'table' and type(e.rows) == 'table' and (H.fChar == nil or H.fChar == char)) then
+            for _, r in ipairs(e.rows) do out[#out + 1] = { char = char, r = r } end
+        end
+    end
+    table.sort(out, function(a, b) return (a.r.t or 0) > (b.r.t or 0) end)
+    return out
+end
+
+local function Combo(id, label, current, list, width)
+    local pick = nil
+    imgui.SetNextItemWidth(width or 220)
+    if (imgui.BeginCombo(id, current)) then
+        for i, v in ipairs(list) do
+            if (imgui.Selectable(v[1] .. '##' .. id .. i, v[1] == current)) then pick = v end
+        end
+        imgui.EndCombo()
+    end
+    return pick
+end
+
+local function SortedSet(set)
+    local t = {}
+    for k in pairs(set) do t[#t + 1] = k end
+    table.sort(t, function(a, b) return a:lower() < b:lower() end)
+    return t
+end
+
+local function Draw()
+    if (H.all == nil) then Load() end
+    local rows = AllRows()
+
+    -- Choices for the dropdowns come from the history itself.
+    local chars, srcs, whos, months = {}, {}, {}, {}
+    for char in pairs(H.all) do chars[char] = true end
+    for _, x in ipairs(rows) do
+        srcs[x.r.src or 'Other'] = true
+        if (x.r.who) then whos[x.r.who] = true end
+        months[os.date('%Y-%m', x.r.t or 0)] = true
+    end
+
+    local LX = 110
+    local p
+    imgui.Text('Character:'); imgui.SameLine(LX)
+    local list = { { 'All characters' } }
+    for _, c in ipairs(SortedSet(chars)) do list[#list + 1] = { c, c } end
+    p = Combo('##ghchar', 'Character', H.fChar or 'All characters', list)
+    if (p) then H.fChar = p[2] end
+
+    imgui.Text('Direction:'); imgui.SameLine(LX)
+    list = {}
+    for i, v in ipairs(DIRS) do list[i] = { v, i - 1 } end
+    p = Combo('##ghdir', 'Direction', DIRS[H.fDir + 1], list)
+    if (p) then H.fDir = p[2] end
+
+    imgui.Text('Source:'); imgui.SameLine(LX)
+    list = { { 'All sources' } }
+    for _, s in ipairs(SortedSet(srcs)) do list[#list + 1] = { s, s } end
+    p = Combo('##ghsrc', 'Source', H.fSrc or 'All sources', list)
+    if (p) then H.fSrc = p[2] end
+
+    imgui.Text('From / to:'); imgui.SameLine(LX)
+    list = { { 'Anyone' } }
+    for _, s in ipairs(SortedSet(whos)) do list[#list + 1] = { s, s } end
+    p = Combo('##ghwho', 'From / to', H.fWho or 'Anyone', list)
+    if (p) then H.fWho = p[2] end
+
+    imgui.Text('Date:'); imgui.SameLine(LX)
+    list = {}
+    for i, v in ipairs(DATES) do list[#list + 1] = { v, i - 1 } end
+    local mlist = SortedSet(months)
+    for i = #mlist, 1, -1 do list[#list + 1] = { os.date('%B %Y', os.time({ year = tonumber(mlist[i]:sub(1, 4)), month = tonumber(mlist[i]:sub(6, 7)), day = 1, hour = 12 })), nil, mlist[i] } end
+    local dateLabel = DATES[H.fDate + 1]
+    if (H.fMonth) then
+        dateLabel = os.date('%B %Y', os.time({ year = tonumber(H.fMonth:sub(1, 4)), month = tonumber(H.fMonth:sub(6, 7)), day = 1, hour = 12 }))
+    end
+    p = Combo('##ghdate', 'Date', dateLabel, list)
+    if (p) then
+        if (p[3]) then H.fMonth, H.fDate = p[3], 0 else H.fMonth, H.fDate = nil, p[2] end
+    end
+
+    imgui.Text('Text search:'); imgui.SameLine(LX)
+    imgui.SetNextItemWidth(220)
+    imgui.InputText('##ghsearch', H.search, 64)
+    imgui.SameLine(); imgui.TextDisabled('name, source or amount')
+
+    if (imgui.Button('Clear filters##gh')) then
+        H.fChar, H.fDir, H.fSrc, H.fWho, H.fDate, H.fMonth, H.search[1] = nil, 0, nil, nil, 0, nil, ''
+    end
+    imgui.Separator()
+
+    -- Filter.
+    local q = H.search[1]:lower():gsub(',', '')
+    local shown, gotIn, gotOut = {}, 0, 0
+    for _, x in ipairs(rows) do
+        local r = x.r
+        local d = r.d or 0
+        local ok = (H.fDir == 0 or (H.fDir == 1 and d > 0) or (H.fDir == 2 and d < 0))
+            and (H.fSrc == nil or (r.src or 'Other') == H.fSrc)
+            and (H.fWho == nil or r.who == H.fWho)
+            and DateOk(r.t or 0)
+        if (ok and q ~= '') then
+            local hay = ((r.who or '') .. ' ' .. (r.src or '') .. ' ' .. x.char .. ' ' .. tostring(math.abs(d))):lower()
+            ok = hay:find(q, 1, true) ~= nil
+        end
+        if (ok) then
+            shown[#shown + 1] = x
+            if (d > 0) then gotIn = gotIn + d else gotOut = gotOut - d end
+        end
+    end
+
+    imgui.Text(string.format('%d rows   Received: %s   Sent: %s   Net: %s%s', #shown,
+        FormatNumber(gotIn), FormatNumber(gotOut), (gotIn - gotOut) < 0 and '-' or '+', FormatNumber(math.abs(gotIn - gotOut))))
+
+    if (#rows == 0) then
+        imgui.TextDisabled('No gil changes recorded yet. Changes are saved from now on while the addon runs.')
+    end
+
+    local cols = { 'Date', 'Time', 'Character', 'Amount', 'Source', 'From / to', 'Balance' }
+    local flags = bit.bor(ImGuiTableFlags_ScrollY, ImGuiTableFlags_RowBg, ImGuiTableFlags_Borders, ImGuiTableFlags_Resizable)
+    if (imgui.BeginTable('##gilhist', #cols, flags, { 0, -4 })) then
+        imgui.TableSetupScrollFreeze(0, 1)
+        for _, c in ipairs(cols) do imgui.TableSetupColumn(c) end
+        local st = info.SortHeader('gilhist', cols)
+        info.SortRows(shown, st, {
+            function(x) return x.r.t or 0 end,
+            function(x) return tonumber(os.date('%H%M%S', x.r.t or 0)) end,
+            function(x) return x.char end,
+            function(x) return x.r.d or 0 end,
+            function(x) return x.r.src or 'Other' end,
+            function(x) return x.r.who end,
+            function(x) return x.r.b or 0 end,
+        })
+        for _, x in ipairs(shown) do
+            local r = x.r
+            local d = r.d or 0
+            imgui.TableNextRow()
+            imgui.TableSetColumnIndex(0); imgui.Text(os.date('%Y-%m-%d', r.t or 0))
+            imgui.TableSetColumnIndex(1); imgui.Text(os.date('%H:%M:%S', r.t or 0))
+            imgui.TableSetColumnIndex(2); imgui.Text(x.char)
+            imgui.TableSetColumnIndex(3)
+            if (d >= 0) then
+                imgui.TextColored({ 0.45, 0.9, 0.45, 1.0 }, '+' .. FormatNumber(d))
+            else
+                imgui.TextColored({ 1.0, 0.5, 0.45, 1.0 }, '-' .. FormatNumber(-d))
+            end
+            imgui.TableSetColumnIndex(4); imgui.Text(r.src or 'Other')
+            imgui.TableSetColumnIndex(5); imgui.Text(r.who or '')
+            imgui.TableSetColumnIndex(6); imgui.Text(FormatNumber(r.b or 0))
+        end
+        imgui.EndTable()
+    end
+end
+
+return { Tick = Tick, Draw = Draw, OnPacketIn = OnPacketIn, OnPacketOut = OnPacketOut, OnText = OnText, H = H }
+end)()
+-- ===== end Gil History tab =====
 -- ===== end Exp Camps tab =====
 
 -- ===== Aggro warning tint =====
@@ -4420,6 +4799,10 @@ local function DrawInfoWindow()
                 end
                 if (imgui.BeginTabItem('LFP')) then
                     info.lfp.Draw()
+                    imgui.EndTabItem()
+                end
+                if (imgui.BeginTabItem('Gil History')) then
+                    info.gilhist.Draw()
                     imgui.EndTabItem()
                 end
                 if (imgui.BeginTabItem('Exp Camps')) then
@@ -5700,3 +6083,7 @@ ashita.events.register('d3d_present', 'infoexporter_itemsave_cb', Items.Tick)
 ashita.events.register('unload', 'infoexporter_unload_cb', Items.OnUnload)
 ashita.events.register('text_in', 'infoexporter_checkparam_cb', OnCheckparamText)
 ashita.events.register('text_in', 'infoexporter_fame_cb', OnFameText)
+ashita.events.register('text_in', 'infoexporter_gilhist_text_cb', function(e) pcall(info.gilhist.OnText, e) end)
+ashita.events.register('packet_in', 'infoexporter_gilhist_in_cb', function(e) info.gilhist.OnPacketIn(e) end)
+ashita.events.register('packet_out', 'infoexporter_gilhist_out_cb', function(e) info.gilhist.OnPacketOut(e) end)
+ashita.events.register('d3d_present', 'infoexporter_gilhist_cb', function() pcall(info.gilhist.Tick) end)

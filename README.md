@@ -26,6 +26,7 @@ Use the **Character** box at the top to pick which saved character to look at. T
 | Key Items | Temporary and permanent key items, with a search box |
 | Quests / Missions | Your quest and mission log by area, with a search box |
 | Items | Searches the bags of every saved character, like the Find addon (storage slips included), with job, equipment slot and item level filters |
+| Gil History | Every gil change with date, time, amount, balance and where it came from or went (see below) |
 | Exp Camps | EXP camps from the HorizonXI wiki (party, mana burn, undead/cure burn, BST burn and BST solo), with camp type, section and zone pickers, search, a level range box (like `30-35`), and an "only my level" filter |
 | LFP | Builds a looking-for-party message from your jobs and sends it to the channels you pick (see below) |
 | Metrics | A full copy of the Metrics parser (see below) |
@@ -155,6 +156,24 @@ The LFP (looking for party) tab helps you advertise for a party:
 
 To keep a setup, type a name and click **Save set**. Saved sets are kept per character, and each one in the list has **Send** (sends that set's message once, to its channels), **Load** and **Delete** buttons.
 
+## Gil History tab
+
+Each time this character's gil goes up or down, a row is saved with the date and time, the amount (green when received, red when sent), the new balance, the source, and who it was from or to when known:
+
+| Source | From / to |
+|---|---|
+| Trade | The player you traded with |
+| NPC shop | The shop NPC you bought from or sold to |
+| NPC trade | The NPC you traded to |
+| Auction House | (none) |
+| Bazaar | The buyer, or the seller you bought from |
+| Delivery box | (none) |
+| Monster drop | The monster you just defeated |
+| Quest / NPC reward, NPC | The NPC you were talking to |
+| Found / reward, Other | (none; something the addon couldn't name) |
+
+Dropdowns filter by character (or all), direction (received or sent), source, from/to name and date (today, yesterday, last 7 or 30 days, or a month), plus a text search. Received, sent and net totals for the filtered rows show above the table, and every column header sorts. Only changes made while the addon is running are recorded, starting now. Up to 3,000 rows are kept per character.
+
 ## Saved files
 
 These files are saved in `config\addons\infoexporter\`:
@@ -169,6 +188,7 @@ These files are saved in `config\addons\infoexporter\`:
 | `tally_settings.lua` | Gil panel spots (full and small), and whether it's collapsed |
 | `bar_settings.lua` | Bottom bar position, size and visibility |
 | `lfp_settings.lua` | Saved LFP tab sets, per character |
+| `gil_history.lua` | Gil History tab rows, per character |
 | `log_names.lua` (optional) | Quest and mission names |
 
 Metrics settings are stored in Ashita's per-character settings folders under `config\addons\infoexporter\`.
