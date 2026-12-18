@@ -147,7 +147,7 @@ It only counts monsters that would aggro you: aggressive ones that aren't Too We
 The LFP (looking for party) tab helps you advertise for a party:
 
 1. Pick whose jobs to use in **Jobs from**: the character you're logged in as (live levels) or any other saved character (levels from its last `/info` save). The message still goes out from the character you're logged in as, and saved sets remember the choice.
-   Then tick the jobs to list. Tick the jobs to list. Only jobs you've unlocked are shown, with their real levels.
+   Then tick the jobs to list. Only jobs you've unlocked are shown, with their real levels.
 2. Pick a message from the template list, or type your own. You can manage the list too: **Add as template** adds the text in the box, **Save changes to template** overwrites the picked template with it, **Remove template** deletes the picked one, and **Reset templates** brings back the defaults. `{jobs}` becomes the jobs you ticked with their levels (for example `WAR75/NIN37`; pick a slash, space, dash, comma or spaced slash between them; the comma choice reads `NIN28 or THF16` for two jobs and `NIN28, THF16, or WAR75` for three or more with **Job separator**), and `{main}` becomes your current main job.
    **Auto-translate:** pick a category or search under the message box and click a phrase to add it as `{Phrase}` (for example `{Looking for Party}`). It's sent as the game's auto-translate phrase, the same way xmacro does it, using `atlist.lua` (every English phrase, from Windower's public resource data). Unknown `{tags}` are sent as typed.
 3. Tick where to send it: Say, Party, Linkshell, Linkshell2, Shout, Yell or Tell. For Tell, type the player's name.
