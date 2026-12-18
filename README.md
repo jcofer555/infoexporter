@@ -191,9 +191,11 @@ The Settings tab has two pages.
 
 **Tabs and checks**
 
+**Window:** **Always on top** keeps the Character Info window, its Show / Hide button and the walkthrough and key item windows in front of other addon windows (XIUI and others). Other windows still come forward while you click or drag them.
+
 **Tabs:** untick a tab to hide it. Hiding Items, Gil History, Exp History or Metrics also stops that tab's background work (saving bag contents, recording gil or EXP, or the damage parser).
 
-**Background checks:** untick to stop one from running: the aggro tint, the gil panel, the bottom bar, EXP boost tracking, currency capture, conquest capture, key item capture, quest and mission log capture (this is also how the addon tells if your subjob is unlocked), and fame and clamming from chat. Hover a check to see what it does. Choices are saved in `window_settings.lua`.
+**Background checks:** untick to stop one from running: the aggro tint, the gil panel, the bottom bar, EXP boost tracking, currency capture, conquest capture, key item capture, quest and mission log capture (this is also how the addon tells if your subjob is unlocked), fame and clamming from chat, and the controller shortcut (press **B three times quickly** on an Xbox controller to hide the Character Info window; the presses still reach the game). Hover a check to see what it does. Choices are saved in `window_settings.lua`.
 
 **Gil panel items** is the gil panel's on/off switch plus its item rows, colors and sizes (see [Gil panel items](#gil-panel-items)).
 

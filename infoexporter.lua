@@ -4487,6 +4487,7 @@ local CHECKS = {
     { 'keyitems', 'Key item capture', 'Saves your key items from the server' },
     { 'log', 'Quest and mission log capture', 'Saves your quest and mission log from the server (also used to tell if subjob is unlocked)' },
     { 'fame', 'Fame and clamming from chat', 'Reads fame and clamming skill-up lines in chat' },
+    { 'padhide', 'Controller: B three times hides the window', 'On an Xbox controller, press B three times quickly to hide the Character Info window (the presses still reach the game)' },
 }
 
 local function WS() return info.windowSettings or {} end
@@ -6662,6 +6663,25 @@ ashita.events.register('unload', 'infoexporter_exphist_unload_cb', function() if
 ashita.events.register('text_in', 'infoexporter_gilhist_text_cb', function(e) if (info.settings.Tab('Gil History')) then pcall(info.gilhist.OnText, e) end end)
 ashita.events.register('packet_in', 'infoexporter_gilhist_in_cb', function(e) if (info.settings.Tab('Gil History')) then info.gilhist.OnPacketIn(e) end end)
 ashita.events.register('packet_out', 'infoexporter_gilhist_out_cb', function(e) if (info.settings.Tab('Gil History')) then info.gilhist.OnPacketOut(e) end end)
+-- Xbox controller: pressing B three times quickly (within 0.8 seconds) hides the Character Info
+-- window and its popups, like the Hide button. B id 13 as Ashita v4 reports it (same as
+-- tCrossBar's Xbox layout). The presses still reach the game. Can be turned off in Settings.
+info.padB = { down = false, presses = {} }
+ashita.events.register('xinput_button', 'infoexporter_padb_cb', function(e)
+    if (e.button ~= 13 or not info.settings.On('padhide')) then return end
+    local down = (e.state == 1)
+    if (down and not info.padB.down) then
+        local now, keep = os.clock(), {}
+        for _, t in ipairs(info.padB.presses) do if (now - t <= 0.8) then keep[#keep + 1] = t end end
+        keep[#keep + 1] = now
+        if (#keep >= 3) then
+            keep = {}
+            info.windowHidden = true
+        end
+        info.padB.presses = keep
+    end
+    info.padB.down = down
+end)
 ashita.events.register('d3d_present', 'infoexporter_gilhist_cb', function()
     if (info.settings.Tab('Gil History')) then pcall(info.gilhist.Tick) else info.gilhist.H.seenChar = nil end -- off: start fresh when turned back on
 end)
