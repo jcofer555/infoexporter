@@ -3305,6 +3305,20 @@ local function Levels()
     return out, player:GetMainJob()
 end
 
+-- Levels and main job for the message: the logged-in character's live ones, or another saved
+-- character's (from its last /info save) when one is picked in "Jobs from".
+local function SourceLevels()
+    local src = S.source
+    local d = (src ~= nil) and infoData[src] or nil
+    if (d == nil or type(d.jobs) ~= 'table') then
+        S.source = nil
+        return Levels()
+    end
+    local out = {}
+    for id in pairs(JobNames) do out[id] = tonumber(d.jobs[id]) or 0 end
+    return out, (d.status and d.status.mainjob) or 0
+end
+
 local function BuildMessage(levels, mainId)
     local parts = {}
     for _, id in ipairs(SortedKeys(JobNames)) do
@@ -3373,12 +3387,13 @@ local function ApplySet(set)
     for _, k in ipairs(set.channels or {}) do S.channels[k] = true end
     S.message[1] = set.message or TEMPLATES[1]
     S.tellTarget[1] = set.tellTarget or ''
+    S.source = set.source -- whose jobs the set uses (nil = the logged-in character)
     S.template = 0
     for i, t in ipairs((Templates())) do if (t == S.message[1]) then S.template = i end end
 end
 
 local function MakeSet()
-    local set = { jobs = {}, channels = {}, message = S.message[1], tellTarget = S.tellTarget[1] }
+    local set = { jobs = {}, channels = {}, message = S.message[1], tellTarget = S.tellTarget[1], source = S.source }
     for _, id in ipairs(SortedKeys(JobNames)) do if (S.jobs[id]) then set.jobs[#set.jobs + 1] = id end end
     for _, c in ipairs(CHANNELS) do if (S.channels[c[3]]) then set.channels[#set.channels + 1] = c[3] end end
     return set
@@ -3388,9 +3403,27 @@ local function Draw()
     if (not S.loaded) then Load() end
     local name = CharName()
     if (name == nil) then imgui.Text('Log in to use this tab.'); return end
-    local levels, mainId = Levels()
+    local levels, mainId = SourceLevels()
 
-    imgui.Text('Jobs (' .. name .. ')')
+    -- Whose jobs and levels go in the message: this character or another saved one.
+    imgui.SetNextItemWidth(200)
+    if (imgui.BeginCombo('Jobs from##lfpsrc', S.source or (name .. ' (logged in)'))) then
+        if (imgui.Selectable(name .. ' (logged in)##lfpsrcme', S.source == nil)) then S.source = nil end
+        for _, n in ipairs(SortedKeys(infoData)) do
+            if (n ~= name and type(infoData[n].jobs) == 'table') then
+                if (imgui.Selectable(n .. '##lfpsrc' .. n, S.source == n)) then S.source = n end
+            end
+        end
+        imgui.EndCombo()
+    end
+    if (imgui.IsItemHovered()) then imgui.SetTooltip('Use another saved character\'s jobs and levels (from its last /info save). Messages still go out from the character you are logged in as.') end
+    if (S.source ~= nil) then
+        imgui.SameLine()
+        imgui.TextDisabled('levels as of ' .. os.date('%Y-%m-%d', infoData[S.source].updated or 0))
+    end
+    levels, mainId = SourceLevels()
+
+    imgui.Text('Jobs (' .. (S.source or name) .. ')')
     imgui.Separator()
     local col = 0
     for _, id in ipairs(SortedKeys(JobNames)) do
@@ -3512,7 +3545,8 @@ local function Draw()
         -- Send: loads the set and sends its message once (one click = one send, like the main Send button).
         if (imgui.Button('Send##lfpsend' .. sn)) then
             ApplySet(sets[sn]); S.setName[1] = sn
-            Send((BuildMessage(levels, mainId)))
+            local lv, mj = SourceLevels()
+            Send((BuildMessage(lv, mj)))
         end
         imgui.SameLine()
         if (imgui.Button('Load##lfpload' .. sn)) then ApplySet(sets[sn]); S.setName[1] = sn; S.status = 'Loaded set "' .. sn .. '".' end
