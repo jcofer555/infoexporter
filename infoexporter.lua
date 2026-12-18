@@ -927,6 +927,16 @@ function info.DrawSkillsJob(d)
     end
 end
 
+-- "Always on top" (Settings tab): our windows ask imgui to put them in front every frame, so they
+-- stay above other addons' windows (XIUI and the like). Skipped while the mouse is held or any
+-- widget is in use, so other windows can still be clicked, dragged and typed into.
+function info.KeepOnTop()
+    if (not (info.windowSettings and info.windowSettings.onTop)) then return end
+    if (imgui.SetNextWindowFocus == nil or imgui.IsMouseDown(0) or imgui.IsMouseDown(1)) then return end
+    if (imgui.IsAnyItemActive ~= nil and imgui.IsAnyItemActive()) then return end
+    imgui.SetNextWindowFocus()
+end
+
 -- BeginChild that works on every imgui build Ashita ships: newer builds take child flags (a
 -- number) as the third argument, older ones a border boolean; a wrong type throws. The first form
 -- that works is remembered. Borders are dropped only if neither form is accepted.
@@ -2421,6 +2431,7 @@ info.guides = (function()
         PlaceNext(w, 560, 520)
         local open = { true }
         local name = 'Walkthrough##infoguide'
+        info.KeepOnTop()
         if (imgui.Begin(name, open)) then
           local okB, errB = pcall(function()
             local g = Load()
@@ -2518,6 +2529,7 @@ info.guides = (function()
         G.ki = w.ki
         PlaceNext(w, 460, 320)
         local open = { true }
+        info.KeepOnTop()
         if (imgui.Begin('Key item##infokipop', open)) then
           local okB, errB = pcall(function()
             imgui.TextColored({ 1.0, 0.85, 0.4, 1.0 }, G.ki)
@@ -4499,6 +4511,17 @@ local function Set(field, key, value)
 end
 
 local function DrawGeneral()
+    imgui.Text('Window')
+    local top = { WS().onTop == true }
+    if (imgui.Checkbox('Always on top##setontop', top)) then
+        info.windowSettings = info.windowSettings or {}
+        info.windowSettings.onTop = top[1] or nil
+        info.SaveWindowSettings()
+    end
+    if (imgui.IsItemHovered()) then
+        imgui.SetTooltip('Keeps the Character Info window, its Show / Hide button and the walkthrough and key item windows\nin front of other addon windows (XIUI and others) and the game menus.\nOther windows still come forward while you click or drag them.')
+    end
+    imgui.Separator()
     imgui.Text('Tabs')
     imgui.TextDisabled('Untick a tab to hide it. Settings always stays.')
     if (imgui.BeginTable('##settabs', 3)) then
@@ -5125,6 +5148,7 @@ local function DrawInfoWindow()
             ImGuiWindowFlags_NoScrollbar, ImGuiWindowFlags_NoCollapse, ImGuiWindowFlags_NoMove,
             ImGuiWindowFlags_AlwaysAutoResize, ImGuiWindowFlags_NoBackground, ImGuiWindowFlags_NoSavedSettings)
         local themeN = info.theme.Push()
+        info.KeepOnTop()
         if (imgui.Begin('Character Info##shown', { true }, flags)) then
             local clicked = imgui.Button((info.windowHidden and 'Show' or 'Hide') .. '##infowindow')
             -- Remember the button's spot so its clicks are kept from reaching the game.
@@ -5181,6 +5205,7 @@ local function DrawInfoWindow()
         end
     end
     local themeCount = info.theme.Push()
+    info.KeepOnTop()
     if (imgui.Begin('Character Info', infoVisible)) then
         -- Save the window's spot and size once it stops moving (mouse released).
         if (not imgui.IsMouseDown(0)) then
