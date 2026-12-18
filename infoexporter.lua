@@ -934,7 +934,22 @@ function info.KeepOnTop()
     if (not (info.windowSettings and info.windowSettings.onTop)) then return end
     if (imgui.SetNextWindowFocus == nil or imgui.IsMouseDown(0) or imgui.IsMouseDown(1)) then return end
     if (imgui.IsAnyItemActive ~= nil and imgui.IsAnyItemActive()) then return end
+    -- Focusing a window closes every popup above it, so an open dropdown (combo) or other popup
+    -- anywhere means: leave focus alone this frame.
+    local any = (ImGuiPopupFlags_AnyPopupId or 128) + (ImGuiPopupFlags_AnyPopupLevel or 256)
+    local ok, open = pcall(imgui.IsPopupOpen, '', any)
+    if (not ok or open) then return end
+    -- Already in front (one of ours was focused last frame): nothing to do.
+    if (info.ourFocus) then return end
     imgui.SetNextWindowFocus()
+end
+
+-- Called inside each of our windows: remembers whether one of them has focus.
+function info.NoteFocus()
+    if (imgui.IsWindowFocused ~= nil) then
+        local ok, f = pcall(imgui.IsWindowFocused, ImGuiFocusedFlags_RootAndChildWindows or 3)
+        if (ok and f) then info.ourFocusNext = true end
+    end
 end
 
 -- BeginChild that works on every imgui build Ashita ships: newer builds take child flags (a
@@ -2433,6 +2448,7 @@ info.guides = (function()
         local name = 'Walkthrough##infoguide'
         info.KeepOnTop()
         if (imgui.Begin(name, open)) then
+            info.NoteFocus()
           local okB, errB = pcall(function()
             local g = Load()
             if (not g) then
@@ -2531,6 +2547,7 @@ info.guides = (function()
         local open = { true }
         info.KeepOnTop()
         if (imgui.Begin('Key item##infokipop', open)) then
+            info.NoteFocus()
           local okB, errB = pcall(function()
             imgui.TextColored({ 1.0, 0.85, 0.4, 1.0 }, G.ki)
             local have = Owned(d)[SquashKI(G.ki)]
@@ -5104,6 +5121,7 @@ end
 info.autoOpen = true -- open the window by default once a character is logged in
 
 local function DrawInfoWindow()
+    info.ourFocus, info.ourFocusNext = info.ourFocusNext, false -- which of our windows had focus last frame (Always on top)
     info.showClickRect = nil -- set again below while the Show / Hide button is drawn
     -- Close the window if we're back at character select so it doesn't stay on screen; it opens
     -- again by itself once a character is logged in.
@@ -5220,6 +5238,7 @@ local function DrawInfoWindow()
     local themeCount = info.theme.Push()
     info.KeepOnTop()
     if (imgui.Begin('Character Info', infoVisible)) then
+        info.NoteFocus()
         -- Save the window's spot and size once it stops moving (mouse released).
         if (not imgui.IsMouseDown(0)) then
             local okP, wx, wy = pcall(imgui.GetWindowPos)
