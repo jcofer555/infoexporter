@@ -18,7 +18,7 @@ Use the **Character** box at the top to pick which saved character to look at. T
 |---|---|
 | Status | Stats and resistances, plus details from `/checkparam` |
 | Jobs | The level of every job, in alphabetical order |
-| Combat / Magic / Crafting | Skill levels in alphabetical order, with the job they were captured on |
+| Combat / Magic / Crafting | Skill levels in alphabetical order, with the job they were captured on. Crafting also lists HorizonXI's Clamming skill, read from your clamming skill-up messages |
 | Rank | Nation rank and fame |
 | Currencies | Every currency that isn't 0, with gil listed last |
 | Resets | Countdowns for Test Your Mite, Pulling the Strings, Pulling the Plug, Eco Warrior (with the nation rotation) and Highwind |
@@ -91,6 +91,7 @@ The bottom bar shows your job, EXP, EXP/hr and TNL. While an EXP boost buff is o
 | `/info gil pos <x> <y>` | Moves whichever gil panel view is showing |
 | `/info item options` | Opens the Item options window (which rows the gil panel shows, colors, sizes) |
 | `/info aggro` | Lists monsters within 25 yalms and why each one does or doesn't trigger the aggro tint |
+| `/info clamming <value>` | Sets your clamming skill by hand (it is also picked up from skill-up messages) |
 | `/info bar` | Shows or hides the bottom bar |
 | `/info bar width <n>` / `/info bar pos <x> <y>` / `/info bar reset` | Sizes, places or resets the bottom bar |
 | `/info exp <tales\|chariot\|empress\|emperor\|anniversary> <amount left>` | Sets the EXP boost tracker by hand |

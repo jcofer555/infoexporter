@@ -83,7 +83,7 @@ local CraftSkills = {
     [48]='Fishing',[49]='Woodworking',[50]='Smithing',[51]='Goldsmithing',[52]='Clothcraft',
     [53]='Leathercraft',[54]='Bonecraft',[55]='Alchemy',[56]='Cooking'
 }
-local CraftRanks = { [0]='Amateur','Recruit','Initiate','Novice','Apprentice','Journeyman','Craftsman','Artisan','Adept','Veteran' }
+local CraftRanks = { [0]='Amateur','Recruit','Initiate','Novice','Apprentice','Journeyman','Craftsman','Artisan','Adept','Veteran','Expert' }
 
 -- Currency layouts: { byte offset into the packet (header included), format, label }.
 -- 'i' = int32, 'H' = uint16.
@@ -528,10 +528,30 @@ function info.SaveFame(region, level)
     fameSeen[region] = level
 end
 
+-- Clamming skill (HorizonXI custom skill, same as the HXIClam addon reads it): the server only
+-- reports it in chat, "Your clamming skill has increased by 0.1 raising it to 0.6." It is saved per
+-- character as d.clamming and shown on the Crafting tab. /info clamming <value> sets it by hand.
+function info.SaveClamming(value)
+    local name = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0)
+    if (name == nil or name == '' or value == nil) then return end
+    LoadInfo()
+    local d = infoData[name] or { jobs = {}, combat = {}, magic = {}, crafts = {}, updated = os.time() }
+    d.clamming = { skill = value, updated = os.time() }
+    infoData[name] = d
+    infoSelected = infoSelected or name
+    SaveInfo()
+end
+
 local function OnFameText(e)
     if (ChatModes[(e.mode or 0) % 256]) then return end
     local line = CleanLine(tostring(e.message or ''))
     if (line == '') then return end
+    local clam = line:lower():match('your clamming skill has increased by [%d%.]+ raising it to ([%d%.]+)')
+    if (clam ~= nil) then
+        local v = tonumber((clam:gsub('%.+$', ''))) -- "raising it to 1." keeps the sentence's period
+        if (v ~= nil) then pcall(info.SaveClamming, v) end
+        return
+    end
     local region, level = MatchFame(line:lower())
     if (region ~= nil) then
         pcall(info.SaveFame, region, level)
@@ -856,6 +876,9 @@ function info.CollectInfo()
 
     -- Outpost warps are marked by hand, so always carry them over.
     if (prev) then d.outposts = prev.outposts end
+
+    -- Clamming skill only arrives in chat, so always carry it over.
+    if (prev) then d.clamming = prev.clamming end
 
     -- Gate crystals are marked by hand, so always carry them over.
     if (prev) then d.warps = prev.warps end
@@ -4327,7 +4350,20 @@ local function DrawInfoWindow()
                 end
                 if (imgui.BeginTabItem('Crafting')) then
                     info.DrawSkillsJob(d)
-                    DrawSkillTable('crafts', CraftSkills, d.crafts, true)
+                    -- Clamming (HorizonXI's own skill) is listed with the crafts: ranks every 10 levels.
+                    local craftNames, craftData = CraftSkills, d.crafts
+                    if (d.clamming ~= nil and tonumber(d.clamming.skill)) then
+                        craftNames, craftData = {}, {}
+                        for k, v in pairs(CraftSkills) do craftNames[k] = v end
+                        for k, v in pairs(d.crafts or {}) do craftData[k] = v end
+                        local cs = tonumber(d.clamming.skill)
+                        craftNames[99] = 'Clamming'
+                        craftData[99] = { cs, math.min(math.floor(cs / 10), 10), 0 }
+                    end
+                    DrawSkillTable('crafts', craftNames, craftData, true)
+                    if (d.clamming == nil) then
+                        imgui.TextDisabled('Clamming: shows after your next clamming skill-up (or /info clamming <value>).')
+                    end
                     imgui.EndTabItem()
                 end
                 if (imgui.BeginTabItem('Magic')) then
@@ -5572,6 +5608,16 @@ ashita.events.register('command', 'infoexporter_command_cb', function(e)
         info.PrintChariotExtra()
     elseif (arg == 'log') then
         info.LogDiag()
+    elseif (arg == 'clamming' or arg == 'clam') then
+        local v = tonumber(args[3])
+        local msg
+        if (v ~= nil and v >= 0) then
+            info.SaveClamming(v)
+            msg = string.format('Clamming skill set to %.1f.', v)
+        else
+            msg = 'Usage: /info clamming <value>, e.g. /info clamming 12.3'
+        end
+        print(chat.header('InfoExporter'):append(chat.message(msg)))
     elseif (arg == 'aggro') then
         local ok, err = pcall(info.aggro.Diag)
         if (not ok) then print(chat.header('InfoExporter'):append(chat.message('aggro check failed: ' .. tostring(err)))) end
