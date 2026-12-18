@@ -67,9 +67,9 @@ This panel is always on screen and is drawn behind other windows. It shows:
 - The full panel has a faint grey background so its text is easy to read. The small panel uses a lighter, see-through black.
 
 
-### Item options
+### Gil panel items
 
-Click **Item options** above the tabs (or type `/info item options`) to choose what shows under Gil and Total gil:
+Open the **Settings** tab and pick **Gil panel items** (or type `/info item options`, which opens it directly) to turn the gil panel on or off and choose what shows under Gil and Total gil:
 
 - turn each item row on or off, and hide it when you have none;
 - pick the main jobs it shows for (none picked = every job), and the sub jobs that can actually use it (Shihei and Shinobi-Tabi: NIN). Those sub jobs count only with **Also show rows my sub job can use** on;
@@ -92,7 +92,7 @@ The bottom bar shows your job, EXP, EXP/hr and TNL. While an EXP boost buff is o
 | `/find [text]` | Opens the window on the Items tab and searches for the text you typed |
 | `/info gil` | Shows or hides the gil panel |
 | `/info gil pos <x> <y>` | Moves whichever gil panel view is showing |
-| `/info item options` | Opens the Item options window (which rows the gil panel shows, colors, sizes) |
+| `/info item options` | Opens Settings > Gil panel items (which rows the gil panel shows, colors, sizes) |
 | `/info aggro` | Lists monsters within 25 yalms and why each one does or doesn't trigger the aggro tint |
 | `/info clamming <value>` | Sets your clamming skill by hand (it is also picked up from skill-up messages) |
 | `/info bar` | Shows or hides the bottom bar |
@@ -182,9 +182,15 @@ Each EXP or limit point gain in chat ("You gain 120 experience points", includin
 
 ## Settings tab
 
+The Settings tab has two pages.
+
+**Tabs and checks**
+
 **Tabs:** untick a tab to hide it. Hiding Items, Gil History, Exp History or Metrics also stops that tab's background work (saving bag contents, recording gil or EXP, or the damage parser).
 
 **Background checks:** untick to stop one from running: the aggro tint, the gil panel, the bottom bar, EXP boost tracking, currency capture, conquest capture, key item capture, quest and mission log capture (this is also how the addon tells if your subjob is unlocked), and fame and clamming from chat. Hover a check to see what it does. Choices are saved in `window_settings.lua`.
+
+**Gil panel items** is the gil panel's on/off switch plus its item rows, colors and sizes (see [Gil panel items](#gil-panel-items)).
 
 ## Saved files
 

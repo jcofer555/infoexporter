@@ -4448,7 +4448,7 @@ local TAB_WORK = {
     ['Metrics'] = 'the damage parser running in the background',
 }
 local CHECKS = {
-    { 'tally', 'Gil panel', 'The small Gil / Total gil / items panel on screen' },
+    { 'tally', 'Gil panel', 'The small Gil / Total gil / items panel on screen. Its item rows are set on the Gil panel items page.' },
     { 'bar', 'Bottom bar', 'The job and level bar at the bottom of the screen' },
     { 'expboost', 'EXP boost tracking', 'Watches for Dedication / EXP boost effects' },
     { 'currency', 'Currencies capture', 'Saves currencies when you open the Currencies menus' },
@@ -4479,7 +4479,7 @@ local function Set(field, key, value)
     info.SaveWindowSettings()
 end
 
-local function Draw()
+local function DrawGeneral()
     imgui.Text('Tabs')
     imgui.TextDisabled('Untick a tab to hide it. Settings always stays.')
     if (imgui.BeginTable('##settabs', 3)) then
@@ -4510,6 +4510,38 @@ local function Draw()
     end
     imgui.Spacing()
     imgui.TextDisabled('Saved for next time. Changes take effect right away.')
+end
+
+-- Gil panel: whether it shows, then which item rows it lists (the Item options controls).
+local function DrawGilPanel()
+    local v = { On('tally') }
+    if (imgui.Checkbox('Show the gil panel##setgilpanel', v)) then Set('off', 'tally', v[1]) end
+    if (imgui.IsItemHovered()) then imgui.SetTooltip('The small Gil / Total gil / items panel on screen') end
+    if (not v[1]) then imgui.SameLine(); imgui.TextDisabled('(hidden: the settings below apply when it is shown)') end
+    imgui.Separator()
+    info.tallycfg.DrawBody()
+end
+
+local function Draw()
+    -- /info item options jumps straight to the Gil panel page.
+    local jump = info.selectSettings
+    info.selectSettings = nil
+    if (imgui.BeginTabBar('##settingspages')) then
+        local f = (jump == 'general') and (ImGuiTabItemFlags_SetSelected or 2) or 0
+        local open
+        if (f ~= 0) then open = imgui.BeginTabItem('Tabs and checks', nil, f) else open = imgui.BeginTabItem('Tabs and checks') end
+        if (open) then
+            DrawGeneral()
+            imgui.EndTabItem()
+        end
+        f = (jump == 'items') and (ImGuiTabItemFlags_SetSelected or 2) or 0
+        if (f ~= 0) then open = imgui.BeginTabItem('Gil panel items', nil, f) else open = imgui.BeginTabItem('Gil panel items') end
+        if (open) then
+            DrawGilPanel()
+            imgui.EndTabItem()
+        end
+        imgui.EndTabBar()
+    end
 end
 
 return { Tab = Tab, On = On, Draw = Draw }
@@ -4998,9 +5030,6 @@ local function DrawInfoWindow()
             imgui.SameLine()
             imgui.Text('   Total gil: ' .. FormatNumber(totalGil))
             info.theme.DrawOption()
-            imgui.SameLine()
-            if (imgui.Button('Item options')) then info.tallycfg.Toggle() end
-            if (imgui.IsItemHovered()) then imgui.SetTooltip('Pick the item rows under Gil, their jobs, colors and text size') end
             info.aggro.DrawOption()
             info.DrawJobHeader(d)
             imgui.Separator()
@@ -5129,7 +5158,10 @@ local function DrawInfoWindow()
                     info.metrics.Draw()
                     imgui.EndTabItem()
                 end
-                if (imgui.BeginTabItem('Settings')) then
+                local setFlags = info.selectSettings and (ImGuiTabItemFlags_SetSelected or 2) or 0
+                local setOpen
+                if (setFlags ~= 0) then setOpen = imgui.BeginTabItem('Settings', nil, setFlags) else setOpen = imgui.BeginTabItem('Settings') end
+                if (setOpen) then
                     info.settings.Draw()
                     imgui.EndTabItem()
                 end
@@ -5137,9 +5169,6 @@ local function DrawInfoWindow()
             end
         else
             info.theme.DrawOption()
-            imgui.SameLine()
-            if (imgui.Button('Item options')) then info.tallycfg.Toggle() end
-            if (imgui.IsItemHovered()) then imgui.SetTooltip('Pick the item rows under Gil, their jobs, colors and text size') end
             info.aggro.DrawOption()
             imgui.Text('No data saved yet.')
         end
@@ -5538,8 +5567,8 @@ end
 
 -- ===== Item options =====
 -- Which item rows the gil panel shows, for which jobs, the counts where their text changes color,
--- the colors, and the text size. Saved to tally_items.lua. Opened with the "Item options"
--- button above the tabs or /info item options. Gil and Total gil always show.
+-- the colors, and the text size. Saved to tally_items.lua. Shown on the Settings tab ("Gil panel items"),
+-- which /info item options opens. Gil and Total gil always show.
 info.tallycfg = (function()
     local RED, ORANGE, GREEN = { 1.0, 0.3, 0.3, 1 }, { 1.0, 0.65, 0.1, 1 }, { 0.4, 1.0, 0.4, 1 }
     -- scheme: default color steps. red below t1, orange below t2, green from t2 up.
@@ -5727,12 +5756,9 @@ info.tallycfg = (function()
         imgui.Spacing()
     end
 
-    local function DrawWindow()
-        if (not W.open) then return end
+    -- The Item options controls, drawn inside the Settings tab (Gil panel items).
+    local function DrawBody()
         Load()
-        imgui.SetNextWindowSize({ 560, 560 }, ImGuiCond_FirstUseEver)
-        local open = { true }
-        if (imgui.Begin('Item options##tallycfg', open)) then
             local ok, err = pcall(function()
                 local v = { S.includeSub == true }
                 if (imgui.Checkbox('Also show rows my sub job can use', v)) then S.includeSub = v[1]; Save() end
@@ -5776,13 +5802,16 @@ info.tallycfg = (function()
                 end
             end)
             if (not ok) then imgui.TextWrapped('Error: ' .. tostring(err)) end
-        end
-        imgui.End()
-        if (not open[1]) then W.open = false end
+    end
+
+    -- /info item options and the old button: open the Character Info window on Settings > Gil panel items.
+    local function Toggle()
+        info.windowHidden = false
+        info.selectSettings = 'items'
     end
 
     return { Defs = Defs, Get = Get, ForJobs = ForJobs, Color = Color, Scale = Scale, Names = Names,
-        Open = Open, DrawWindow = DrawWindow, Settings = Load, Toggle = function() W.open = not W.open end }
+        Open = Toggle, DrawBody = DrawBody, Settings = Load, Toggle = Toggle }
 end)()
 -- ===== end Item options =====
 
@@ -5827,7 +5856,6 @@ local function ShiftHeld()
 end
 
 local function DrawTallyWindow()
-    info.tallycfg.DrawWindow() -- Item options window, when open
     info.tallyBtnRect, info.tallyGhostRect = nil, nil
     if (not tallyVisible[1] or not IsLoggedIn()) then return end
     RefreshTally()
