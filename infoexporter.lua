@@ -5190,6 +5190,11 @@ local function DrawInfoWindow()
                 if (type(a) == 'table') then a, b = a.x or a[1], a.y or a[2] end
                 if (type(c) == 'table') then c, e = c.x or c[1], c.y or c[2] end
                 info.showClickRect = { a, b, c, e }
+                -- Another addon's window (a map, say) covering the button: its clicks are left alone.
+                local mx, my = imgui.GetMousePos()
+                if (type(mx) == 'table') then mx, my = mx.x or mx[1], mx.y or mx[2] elseif (type(mx) == 'userdata') then mx, my = mx.x, mx.y end
+                local over = mx ~= nil and mx >= a and mx <= c and my >= b and my <= e
+                info.showCovered = over and not imgui.IsWindowHovered() or false
             end)
             -- Shift + left click on the Show button picks it up; it follows the mouse until the
             -- button is released. A click that moved it does not show the window.
@@ -6662,7 +6667,7 @@ ashita.events.register('mouse', 'infoexporter_mouse_cb', function(e)
     if (ShiftHeld()) then return end
     local function In(r) return r ~= nil and r[1] ~= nil and e.x >= r[1] and e.x <= r[3] and e.y >= r[2] and e.y <= r[4] end
     local hit = false
-    if (In(info.showClickRect)) then
+    if (In(info.showClickRect) and not info.showCovered) then
         info.windowHidden = not info.windowHidden
         hit = true
     elseif (In(info.tallyBtnRect)) then
