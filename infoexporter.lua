@@ -4211,13 +4211,13 @@ end)()
 
 -- ===== Aggro warning tint =====
 -- Optional (Status tab checkbox, saved in window_settings.lua as aggroTint). Tints the screen
--- light blue while you're within 10 yalms of a monster that can aggro you by sound, and light red
--- within 17 yalms of one that can aggro you by sight (both = both tints). Which monsters aggro and
+-- light blue while you're within 13 yalms of a monster that can aggro you by sound, and light red
+-- within 20 yalms of one that can aggro you by sight (both = both tints). Which monsters aggro and
 -- how comes from aggro_mobs.lua (built from the HorizonXI wiki bestiary). Simplified on purpose:
 -- sight is treated as a full circle (no facing check) and walls are ignored.
 info.aggro = (function()
 local A = { data = nil, lastScan = -1, sound = false, sight = false, zoneId = nil, zoneName = nil }
-local SOUND_RANGE, SIGHT_RANGE = 10, 17
+local SOUND_RANGE, SIGHT_RANGE = 13, 20
 local BUFF_INVISIBLE, BUFF_SNEAK = 69, 71
 
 local function Load()
@@ -4332,7 +4332,7 @@ local function DrawOption()
         info.SaveWindowSettings()
     end
     if (imgui.IsItemHovered()) then
-        imgui.SetTooltip('Light blue tint: within 10 yalms of a monster that aggros you by sound.\nLight red tint: within 17 yalms of one that aggros you by sight.\nUses the HorizonXI wiki bestiary. Ignores facing and walls.')
+        imgui.SetTooltip('Light blue tint: within 13 yalms of a monster that aggros you by sound.\nLight red tint: within 20 yalms of one that aggros you by sight.\nUses the HorizonXI wiki bestiary. Ignores facing and walls.')
     end
 end
 

@@ -139,8 +139,8 @@ Light. Your pick is saved in `window_settings.lua`.
 
 Turn it on with the **Aggro warning tint** checkbox above the tabs (it's off by default and the setting is saved). While it's on:
 
-- the screen gets a **light blue** tint when you're within 10 yalms of a monster that can aggro you by **sound**, and
-- a **light red** tint when you're within 17 yalms of one that can aggro you by **sight** (both at once shows both).
+- the screen gets a **light blue** tint when you're within 13 yalms of a monster that can aggro you by **sound**, and
+- a **light red** tint when you're within 20 yalms of one that can aggro you by **sight** (both at once shows both).
 
 It only counts monsters that would aggro you: aggressive ones that aren't Too Weak for your level (everything counts while you're resting). Sneak cancels the blue tint and Invisible the red one, except for true-hearing / true-sight monsters. The monster data (`aggro_mobs.lua`) is built from the HorizonXI wiki bestiary. It doesn't check which way a monster is facing or whether a wall is in the way, so treat it as a heads-up.
 
